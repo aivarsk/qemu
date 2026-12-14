@@ -62,13 +62,13 @@ void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level)
             env->ivec_data[1] = 0;
             env->ivec_data[2] = 0;
             cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+            qemu_cpu_kick(cs);
         }
     } else {
         if (env->ivec_status & 0x20) {
             trace_sparc64_cpu_ivec_lower_irq(irq);
-            cs = CPU(cpu);
             env->ivec_status &= ~0x20;
-            cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+            cpu_check_irqs(env);
         }
     }
 }
