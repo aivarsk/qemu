@@ -297,7 +297,7 @@ static const MemoryRegionOps power_mem_ops = {
     .write = power_mem_write,
     .endianness = DEVICE_BIG_ENDIAN,
     .valid = {
-        .min_access_size = 4,
+        .min_access_size = 1,
         .max_access_size = 4,
     },
 };
