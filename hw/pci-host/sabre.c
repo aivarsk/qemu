@@ -308,7 +308,14 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
     if (irq_num < 32) {
         if (level) {
             s->pci_irq_in |= 1ULL << irq_num;
-            if (s->pci_irq_map[irq_num >> 2] & PBM_PCI_IMR_ENABLED) {
+            /*
+             * Do not clobber an outstanding request for a different INO:
+             * the guest's interrupt-clear write must match irq_request.
+             * The level stays latched in pci_irq_in until then.
+             */
+            if ((s->pci_irq_map[irq_num >> 2] & PBM_PCI_IMR_ENABLED) &&
+                (s->irq_request == NO_IRQ_REQUEST ||
+                 s->irq_request == irq_num)) {
                 sabre_set_request(s, irq_num);
             }
         } else {
