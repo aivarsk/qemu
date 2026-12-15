@@ -534,8 +534,15 @@ struct CPUArchState {
     uint64_t scratch[8];
     CPUTimer *hstick; // UA 2005
     /* Interrupt vector registers */
+    uint32_t upa_portid;
     uint64_t ivec_status;
     uint64_t ivec_data[3];
+    uint64_t out_ivec_data[3];
+    uint64_t intr_dispatch_stat;
+    uint64_t ivec_irq_deferred;
+    uint64_t pending_ivec_data[3];
+    uint32_t pending_ivec_portid;
+    bool pending_ivec_valid;
     uint32_t softint;
 #define SOFTINT_TIMER   1
 #define SOFTINT_STIMER  (1 << 16)

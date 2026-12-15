@@ -10,6 +10,7 @@ sun4u_iommu_translate(uint64_t addr, uint64_t trans_addr, uint64_t tte) "xlate 0
 
 # sparc64.c
 sparc64_cpu_ivec_raise_irq(int irq) "Raise IVEC IRQ %d"
+sparc64_cpu_ivec_dispatch(uint32_t src, uint32_t portid, unsigned int reg, uint32_t tstat, uint32_t tint, int treq, uint32_t stat) "IVEC dispatch src=%u portid=%u reg=%u tstat=0x%x tint=0x%x treq=0x%x -> stat=%u"
 sparc64_cpu_ivec_lower_irq(int irq) "Lower IVEC IRQ %d"
 sparc64_cpu_tick_irq_disabled(void) "tick_irq: softint disabled"
 sparc64_cpu_tick_irq_fire(void) "tick_irq: fire"
