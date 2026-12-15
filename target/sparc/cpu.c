@@ -682,6 +682,13 @@ static void sparc_cpu_dump_state(CPUState *cs, FILE *f, int flags)
                  env->cleanwin, env->nwindows - 1 - env->cwp);
     qemu_fprintf(f, "fsr: " TARGET_FMT_lx " y: " TARGET_FMT_lx " fprs: %016x\n",
                  cpu_get_fsr(env), env->y, env->fprs);
+    for (i = 1; i <= env->maxtl; i++) {
+        trap_state *ts = &env->ts[i - 1];
+
+        qemu_fprintf(f, "TL%d: tpc=" TARGET_FMT_lx " tnpc=" TARGET_FMT_lx
+                     " tstate=" TARGET_FMT_lx " tt=0x%x\n",
+                     i, ts->tpc, ts->tnpc, ts->tstate, ts->tt);
+    }
 
 #else
     qemu_fprintf(f, "psr: %08x (icc: ", cpu_get_psr(env));
