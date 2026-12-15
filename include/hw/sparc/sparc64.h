@@ -5,8 +5,11 @@
 
 #define IVEC_MAX             0x40
 
-SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr);
+SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr,
+                              uint32_t upa_portid, bool start_powered_off);
 
 void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level);
+void sparc64_cpu_ivec_dispatch(CPUSPARCState *env, uint64_t addr, uint64_t val);
+void sparc64_cpu_ivec_drain(CPUState *cs);
 
 #endif

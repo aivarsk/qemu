@@ -28,6 +28,10 @@
 #include "exec/target_page.h"
 #include "accel/tcg/cpu-ldst.h"
 #include "system/memory.h"
+#ifndef CONFIG_USER_ONLY
+#include "hw/sparc/sparc64.h"
+#include "qemu/main-loop.h"
+#endif
 #ifdef CONFIG_USER_ONLY
 #include "user/page-protection.h"
 #endif
@@ -1404,7 +1408,7 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
         g_assert_not_reached();
 
     case ASI_UPA_CONFIG: /* UPA config */
-        /* XXX */
+        ret = ((uint64_t)env->upa_portid & 0x1f) << 17;
         break;
     case ASI_LSU_CONTROL: /* LSU */
         ret = env->lsu;
@@ -1528,6 +1532,7 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
             break;
         }
     case ASI_INTR_DISPATCH_STAT: /* Interrupt dispatch, RO */
+        ret = env->intr_dispatch_stat;
         break;
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
         ret = env->ivec_status;
@@ -1881,7 +1886,18 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
         demap_tlb(env->dtlb, addr, "dmmu", env);
         return;
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
+#ifndef CONFIG_USER_ONLY
+        bql_lock();
         env->ivec_status = val & 0x20;
+        cpu_check_irqs(env);
+        if (!(env->ivec_status & 0x20)) {
+            sparc64_cpu_ivec_drain(cs);
+        }
+        bql_unlock();
+#endif
+        return;
+    case ASI_INTR_W: /* Interrupt vector dispatch, WO */
+        sparc64_cpu_ivec_dispatch(env, addr, val);
         return;
     case ASI_SCRATCHPAD: /* UA2005 privileged scratchpad */
         if (unlikely((addr >= 0x20) && (addr < 0x30))) {

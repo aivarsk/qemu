@@ -582,12 +582,14 @@ static const TypeInfo ram_info = {
     .class_init    = ram_class_init,
 };
 
+#define SUN4U_MAX_CPUS 4
+
 static void sun4uv_init(MemoryRegion *address_space_mem,
                         MachineState *machine,
                         const struct hwdef *hwdef)
 {
     MachineClass *mc = MACHINE_GET_CLASS(machine);
-    SPARCCPU *cpu;
+    SPARCCPU *cpu = NULL;
     Nvram *nvram;
     unsigned int i;
     uint64_t initrd_addr, initrd_size, kernel_addr, kernel_size, kernel_entry;
@@ -602,7 +604,13 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     bool onboard_nic;
 
     /* init CPUs */
-    cpu = sparc64_cpu_devinit(machine->cpu_type, hwdef->prom_addr);
+    for (i = 0; i < machine->smp.cpus && i < SUN4U_MAX_CPUS; i++) {
+        SPARCCPU *c = sparc64_cpu_devinit(machine->cpu_type,
+                                          hwdef->prom_addr, i, false);
+        if (i == 0) {
+            cpu = c;
+        }
+    }
 
     /* IOMMU */
     iommu = qdev_new(TYPE_SUN4U_IOMMU);
@@ -856,7 +864,7 @@ static void sun4u_class_init(ObjectClass *oc, const void *data)
     mc->desc = "Sun4u platform";
     mc->init = sun4u_init;
     mc->block_default_type = IF_IDE;
-    mc->max_cpus = 1; /* XXX for now */
+    mc->max_cpus = SUN4U_MAX_CPUS;
     mc->is_default = true;
     mc->default_boot_order = "c";
     mc->default_cpu_type = SPARC_CPU_TYPE_NAME("TI-UltraSparc-IIi");
