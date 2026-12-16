@@ -133,22 +133,36 @@ static void niagara_init(MachineState *machine)
     add_rom_or_fail("q.bin", NIAGARA_PROM_BASE + NIAGARA_Q_OFFSET);
     add_rom_or_fail("openboot.bin", NIAGARA_PROM_BASE + NIAGARA_OBP_OFFSET);
 
-    /* the virtual ramdisk is kind of initrd, but it resides
-       outside of the partition RAM */
+    /* the virtual disk resides outside of the partition RAM */
     if (dinfo) {
         BlockBackend *blk = blk_by_legacy_dinfo(dinfo);
+        BlockDriverState *bs = blk_bs(blk);
         int64_t size = blk_getlength(blk);
-        if (size > 0) {
+        if (size <= 0) {
+            error_report("could not load disk '%s'", bs->filename);
+            exit(1);
+        }
+        if (bs->drv == &bdrv_raw) {
+            uint32_t flags = RAM_SHARED | RAM_NAMED_FILE;
+
+            if (bdrv_is_read_only(bs)) {
+                flags |= RAM_READONLY;
+            }
+            memory_region_init_ram_from_file(&s->vdisk_ram, NULL,
+                                             "sun4v_vdisk.ram", size, 0, flags,
+                                             bs->filename, 0, &error_fatal);
+            memory_region_add_subregion(sysmem, NIAGARA_VDISK_BASE,
+                                        &s->vdisk_ram);
+            dinfo->is_default = 1;
+        } else {
+            warn_report("virtual disk on niagara requires a raw image for "
+                        "persistent writes; using volatile RAM disk");
             memory_region_init_ram(&s->vdisk_ram, NULL, "sun4v_vdisk.ram", size,
                                    &error_fatal);
-            memory_region_add_subregion(get_system_memory(),
-                                        NIAGARA_VDISK_BASE, &s->vdisk_ram);
+            memory_region_add_subregion(sysmem, NIAGARA_VDISK_BASE,
+                                        &s->vdisk_ram);
             dinfo->is_default = 1;
-            rom_add_file_fixed(blk_bs(blk)->filename, NIAGARA_VDISK_BASE, -1);
-        } else {
-            error_report("could not load ram disk '%s'",
-                         blk_bs(blk)->filename);
-            exit(1);
+            rom_add_file_fixed(bs->filename, NIAGARA_VDISK_BASE, -1);
         }
     }
     serial_mm_init(sysmem, NIAGARA_UART_BASE, 0, NULL,
