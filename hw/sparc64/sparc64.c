@@ -45,6 +45,7 @@ static void sparc64_cpu_ivec_deliver(CPUState *cs, const uint64_t *data)
     env->ivec_data[2] = data[2];
     env->interrupt_index = TT_IVEC;
     env->ivec_status |= 0x20;
+    trace_sparc64_cpu_ivec_deliver(env->upa_portid, data[0]);
     cs->halted = 0;
     cpu_interrupt(cs, CPU_INTERRUPT_HARD);
     qemu_cpu_kick(cs);
@@ -86,6 +87,8 @@ void sparc64_cpu_ivec_drain(CPUState *cs)
         data[2] = 0;
         trace_sparc64_cpu_ivec_raise_irq(irq);
         sparc64_cpu_ivec_deliver(cs, data);
+    } else {
+        cpu_check_irqs(env);
     }
 }
 
@@ -173,8 +176,8 @@ static void main_cpu_reset(void *opaque)
     env->gregs[1] = 0; /* Memory start */
     env->gregs[2] = current_machine->ram_size; /* Memory size */
     env->gregs[3] = 0; /* Machine description XXX */
-    if (nr_resets++ == 0) {
-        /* Power on reset */
+    if (nr_resets++ == 0 || cpu_has_hypervisor(env)) {
+        /* Power on reset; on sun4v all strands start at POR and elect a master */
         env->pc = s->prom_addr + 0x20ULL;
     } else {
         env->pc = s->prom_addr + 0x40ULL;
@@ -367,6 +370,39 @@ void sparc64_cpu_ivec_dispatch(CPUSPARCState *env, uint64_t addr, uint64_t val)
     }
 }
 
+void sparc64_cpu_uvec_dispatch(CPUSPARCState *env, uint64_t val)
+{
+    uint32_t portid = (val >> 8) & 0x1f;
+    uint64_t data[3] = { val & 0xff, 0, 0 };
+    CPUState *cs;
+
+    bql_lock();
+    CPU_FOREACH(cs) {
+        CPUSPARCState *tenv = &SPARC_CPU(cs)->env;
+
+        if (tenv->upa_portid != portid) {
+            continue;
+        }
+        if (tenv->ivec_status & 0x20) {
+            env->pending_ivec_portid = portid;
+            memcpy(env->pending_ivec_data, data, sizeof(data));
+            env->pending_ivec_valid = true;
+            env->intr_dispatch_stat = 0x1;
+        } else {
+            env->intr_dispatch_stat = 0;
+            sparc64_cpu_ivec_deliver(cs, data);
+        }
+        trace_sparc64_cpu_uvec_dispatch(env->upa_portid, portid, val,
+                                        tenv->ivec_status,
+                                        env->intr_dispatch_stat);
+        bql_unlock();
+        return;
+    }
+    env->intr_dispatch_stat = 0x2;
+    trace_sparc64_cpu_uvec_dispatch(env->upa_portid, portid, val, 0, 2);
+    bql_unlock();
+}
+
 SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr,
                               uint32_t upa_portid, bool start_powered_off)
 {
@@ -379,6 +415,10 @@ SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr,
     uint32_t hstick_frequency = 100 * 1000000;
 
     cpu = SPARC_CPU(object_new(cpu_type));
+    if (cpu_has_hypervisor(&cpu->env)) {
+        stick_frequency = 5 * 1000000;
+        hstick_frequency = 5 * 1000000;
+    }
     object_property_set_uint(OBJECT(cpu), "upa-portid", upa_portid,
                              &error_abort);
     object_property_set_bool(OBJECT(cpu), "start-powered-off",

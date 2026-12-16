@@ -242,6 +242,9 @@
 #define ASI_BLK_AIUP            0x70 /* Primary, user, block load/store */
 #define ASI_BLK_AIUS            0x71 /* Secondary, user, block ld/st    */
 #define ASI_MCU_CTRL_REG        0x72 /* (III) Memory controller regs    */
+#define ASI_INTR_RCV            0x72 /* (4V) IRQ vector receive status  */
+#define ASI_INTR_UDB_W          0x73 /* (4V) Interrupt vector dispatch  */
+#define ASI_INTR_UDB_R          0x74 /* (4V) Incoming interrupt vector  */
 #define ASI_EC_DATA             0x74 /* (III) E-cache data staging reg  */
 #define ASI_EC_CTRL             0x75 /* (III) E-cache control reg       */
 #define ASI_EC_W                0x76 /* E-cache diag write access       */

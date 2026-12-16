@@ -36,6 +36,7 @@
 #include "user/page-protection.h"
 #endif
 #include "asi.h"
+#include "trace.h"
 
 //#define DEBUG_MMU
 //#define DEBUG_MXCC
@@ -1537,6 +1538,43 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
         ret = env->ivec_status;
         break;
+    case ASI_INTR_RCV: /* (4V) Interrupt data receive */
+        if (!cpu_has_hypervisor(env)) {
+            sparc_raise_mmu_fault(cs, addr, false, false, 1, size, GETPC());
+            break;
+        }
+        ret = env->ivec_status;
+        break;
+    case ASI_INTR_UDB_R: /* (4V) Incoming interrupt vector, RO */
+        if (!cpu_has_hypervisor(env)) {
+            sparc_raise_mmu_fault(cs, addr, false, false, 1, size, GETPC());
+            break;
+        }
+        {
+            int reg = (addr >> 4) & 0x3;
+            if (reg < 3) {
+                ret = env->ivec_data[reg];
+            }
+            if (reg == 0 && (env->ivec_status & 0x20)) {
+                bql_lock();
+                env->ivec_status &= ~0x20ULL;
+                if (env->interrupt_index == TT_IVEC) {
+                    env->interrupt_index = 0;
+                    cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+                }
+                sparc64_cpu_ivec_drain(cs);
+                bql_unlock();
+            }
+            break;
+        }
+    case ASI_QUEUE: /* (4V) Interrupt queue registers */
+        if (cpu_has_hypervisor(env) && (addr & 0x3f8) >= 0x3c0) {
+            ret = env->q_regs[(addr >> 3) & 0x7];
+            trace_sparc64_queue_read(addr, ret);
+            break;
+        }
+        sparc_raise_mmu_fault(cs, addr, false, false, 1, size, GETPC());
+        break;
     case ASI_INTR_R: /* Incoming interrupt vector, RO */
         {
             int reg = (addr >> 4) & 0x3;
@@ -1863,6 +1901,9 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
     case ASI_DTLB_DATA_IN: /* D-MMU data in */
       /* ignore real translation entries */
       if (!(addr & TLB_UST1_IS_REAL_BIT)) {
+          trace_sparc64_tlb_write(env->upa_portid, 0, addr,
+                                  env->dmmu.tag_access, val,
+                                  sun4v_tte_to_sun4u(env, addr, val));
           replace_tlb_1bit_lru(env->dtlb, env->dmmu.tag_access,
                                val, "dmmu", env, addr);
       }
@@ -1873,6 +1914,9 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
 
             /* ignore real translation entries */
             if (!(addr & TLB_UST1_IS_REAL_BIT)) {
+                trace_sparc64_tlb_write(env->upa_portid, 0, addr,
+                                        env->dmmu.tag_access, val,
+                                        sun4v_tte_to_sun4u(env, addr, val));
                 replace_tlb_entry(&env->dtlb[i], env->dmmu.tag_access,
                                   sun4v_tte_to_sun4u(env, addr, val), env);
             }
@@ -1885,6 +1929,12 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
     case ASI_DMMU_DEMAP: /* D-MMU demap */
         demap_tlb(env->dtlb, addr, "dmmu", env);
         return;
+    case ASI_INTR_RCV: /* (4V) Interrupt data receive */
+        if (!cpu_has_hypervisor(env)) {
+            sparc_raise_mmu_fault(cs, addr, true, false, 1, size, GETPC());
+            return;
+        }
+        /* fall through */
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
 #ifndef CONFIG_USER_ONLY
         bql_lock();
@@ -1898,6 +1948,13 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
         return;
     case ASI_INTR_W: /* Interrupt vector dispatch, WO */
         sparc64_cpu_ivec_dispatch(env, addr, val);
+        return;
+    case ASI_INTR_UDB_W: /* (4V) Interrupt vector dispatch, WO */
+        if (cpu_has_hypervisor(env)) {
+            sparc64_cpu_uvec_dispatch(env, val);
+            return;
+        }
+        sparc_raise_mmu_fault(cs, addr, true, false, 1, size, GETPC());
         return;
     case ASI_SCRATCHPAD: /* UA2005 privileged scratchpad */
         if (unlikely((addr >= 0x20) && (addr < 0x30))) {
@@ -1932,7 +1989,21 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
           }
         }
         return;
-    case ASI_QUEUE: /* UA2005 CPU mondo queue */
+    case ASI_QUEUE: /* (4V) Interrupt queue registers */
+        if (cpu_has_hypervisor(env) && (addr & 0x3f8) >= 0x3c0) {
+            unsigned int idx = (addr >> 3) & 0x7;
+
+            if (cpu_hypervisor_mode(env) || !(idx & 1)) {
+                env->q_regs[idx] = val;
+            }
+            trace_sparc64_queue_write(addr, val);
+            bql_lock();
+            cpu_check_irqs(env);
+            bql_unlock();
+            return;
+        }
+        sparc_raise_mmu_fault(cs, addr, true, false, 1, size, GETPC());
+        return;
     case ASI_DCACHE_DATA: /* D-cache data */
     case ASI_DCACHE_TAG: /* D-cache tag access */
     case ASI_ESTATE_ERROR_EN: /* E-cache error enable */

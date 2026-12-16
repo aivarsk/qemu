@@ -89,6 +89,7 @@ enum {
 #define TT_DATA_REAL_TRANSLATION_MISS 0x3f
 #define TT_EXTINT   0x40
 #define TT_IVEC     0x60
+#define TT_CPU_MONDO 0x7c
 #define TT_TMISS    0x64
 #define TT_DMISS    0x68
 #define TT_DPROT    0x6c
@@ -536,6 +537,7 @@ struct CPUArchState {
     /* Interrupt vector registers */
     uint32_t upa_portid;
     uint64_t ivec_status;
+    uint64_t q_regs[8];
     uint64_t ivec_data[3];
     uint64_t out_ivec_data[3];
     uint64_t intr_dispatch_stat;

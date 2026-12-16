@@ -3070,7 +3070,11 @@ TRANS(RDSTICK_CMPR, 64, do_rd_special, supervisor(dc), a->rd, do_rdstick_cmpr)
  */
 static TCGv do_rdstrand_status(DisasContext *dc, TCGv dst)
 {
-    return tcg_constant_tl(1);
+    tcg_gen_ld32u_tl(dst, tcg_env, env_field_offsetof(upa_portid));
+    tcg_gen_andi_tl(dst, dst, 0x1f);
+    tcg_gen_shli_tl(dst, dst, 8);
+    tcg_gen_ori_tl(dst, dst, 1);
+    return dst;
 }
 
 TRANS(RDSTRAND_STATUS, HYPV, do_rd_special, true, a->rd, do_rdstrand_status)

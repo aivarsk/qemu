@@ -563,6 +563,57 @@ static uint64_t build_sfsr(CPUSPARCState *env, int mmu_idx, int rw)
     return sfsr;
 }
 
+/*
+ * UltraSPARC T1 strands on the same core share an ITLB/DTLB, so the
+ * hypervisor only programs permanent (locked) mappings once per core.
+ * Since QEMU gives each strand a private TLB, pull matching permanent
+ * entries from same-core siblings into our local TLB on a miss.
+ */
+static bool sun4v_pull_shared_perm_tlb(CPUSPARCState *env, SparcTLBEntry *dtlb,
+                                       uint64_t address, uint64_t context)
+{
+    CPUState *cs;
+    uint32_t core = env->upa_portid >> 2;
+    unsigned int i;
+
+    if (!cpu_has_hypervisor(env)) {
+        return false;
+    }
+    CPU_FOREACH(cs) {
+        CPUSPARCState *senv = cpu_env(cs);
+        SparcTLBEntry *stlb = (dtlb == env->itlb) ? senv->itlb : senv->dtlb;
+
+        if (senv == env || !cpu_has_hypervisor(senv) ||
+            (senv->upa_portid >> 2) != core) {
+            continue;
+        }
+        for (i = 0; i < 64; i++) {
+            uint64_t tte = qatomic_read(&stlb[i].tte);
+            uint64_t tag;
+            hwaddr phys;
+
+            if (!TTE_IS_VALID(tte) || !TTE_IS_LOCKED(tte)) {
+                continue;
+            }
+            tag = qatomic_read(&stlb[i].tag);
+            if (qatomic_read(&stlb[i].tte) != tte ||
+                !ultrasparc_tag_match(&stlb[i], address, context, &phys)) {
+                continue;
+            }
+            for (i = 0; i < 64; i++) {
+                if (!TTE_IS_VALID(dtlb[i].tte) ||
+                    !TTE_IS_LOCKED(dtlb[i].tte)) {
+                    dtlb[i].tag = tag;
+                    dtlb[i].tte = tte;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
 static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
                                      target_ulong address, int rw, int mmu_idx)
 {
@@ -571,6 +622,7 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
     uint64_t sfsr;
     uint64_t context;
     bool is_user = false;
+    bool pulled = false;
 
     sfsr = build_sfsr(env, mmu_idx, rw);
 
@@ -594,6 +646,7 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
         break;
     }
 
+retry_dtlb:
     for (i = 0; i < 64; i++) {
         /* ctx match, vaddr match, valid? */
         if (ultrasparc_tag_match(&env->dtlb[i], address, context,
@@ -650,6 +703,11 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
             return 1;
         }
     }
+    if (!pulled &&
+        sun4v_pull_shared_perm_tlb(env, env->dtlb, address, context)) {
+        pulled = true;
+        goto retry_dtlb;
+    }
 
     trace_mmu_helper_dmiss(address, context);
 
@@ -670,6 +728,7 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
     unsigned int i;
     uint64_t context;
     bool is_user = false;
+    bool pulled = false;
 
     switch (mmu_idx) {
     case MMU_PHYS_IDX:
@@ -695,6 +754,7 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
         context = 0;
     }
 
+retry_itlb:
     for (i = 0; i < 64; i++) {
         /* ctx match, vaddr match, valid? */
         if (ultrasparc_tag_match(&env->itlb[i],
@@ -729,6 +789,11 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
             TTE_SET_USED(env->itlb[i].tte);
             return 0;
         }
+    }
+    if (!pulled &&
+        sun4v_pull_shared_perm_tlb(env, env->itlb, address, context)) {
+        pulled = true;
+        goto retry_itlb;
     }
 
     trace_mmu_helper_tmiss(address, context);

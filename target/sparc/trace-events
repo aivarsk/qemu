@@ -22,6 +22,10 @@ sparc64_cpu_check_irqs_reset_irq(int intno) "Reset CPU IRQ (current interrupt 0x
 sparc64_cpu_check_irqs_noset_irq(uint32_t tl, uint32_t tt, int intno) "Not setting CPU IRQ: TL=%d current 0x%x >= pending 0x%x"
 sparc64_cpu_check_irqs_set_irq(unsigned int i, int old, int new) "Set CPU IRQ %d old=0x%x new=0x%x"
 sparc64_cpu_check_irqs_disabled(uint32_t pil, uint32_t pil_in, uint32_t softint, int intno) "Interrupts disabled, pil=0x%08x pil_in=0x%08x softint=0x%08x current interrupt 0x%x"
+sparc64_queue_read(uint64_t addr, uint64_t val) "QUEUE read addr=0x%"PRIx64" val=0x%"PRIx64
+sparc64_queue_write(uint64_t addr, uint64_t val) "QUEUE write addr=0x%"PRIx64" val=0x%"PRIx64
+sparc64_do_interrupt(uint32_t portid, int intno, uint64_t pc, uint64_t hpstate, uint32_t pstate, uint32_t tl) "TRAP cpu=%u intno=0x%x pc=0x%"PRIx64" hpstate=0x%"PRIx64" pstate=0x%x tl=%u"
+sparc64_tlb_write(uint32_t portid, int is_itlb, uint64_t addr, uint64_t tag, uint64_t raw_tte, uint64_t cvt_tte) "TLBW cpu=%u itlb=%d addr=0x%"PRIx64" tag=0x%"PRIx64" raw=0x%"PRIx64" cvt=0x%"PRIx64
 
 # win_helper.c
 win_helper_gregset_error(uint32_t pstate) "ERROR in get_gregset: active pstate bits=0x%x"

@@ -89,8 +89,12 @@ static bool sparc_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
 {
     if (interrupt_request & CPU_INTERRUPT_HARD) {
         CPUSPARCState *env = cpu_env(cs);
+        bool enabled = cpu_interrupts_enabled(env);
 
-        if (cpu_interrupts_enabled(env) && env->interrupt_index > 0) {
+        if (cpu_has_hypervisor(env) && env->interrupt_index == TT_IVEC) {
+            enabled = (env->pstate & PS_IE) || !cpu_hypervisor_mode(env);
+        }
+        if (enabled && env->interrupt_index > 0) {
             int pil = env->interrupt_index & 0xf;
             int type = env->interrupt_index & 0xf0;
 

@@ -92,6 +92,23 @@ void cpu_check_irqs(CPUSPARCState *env)
         return;
     }
     cs = env_cpu(env);
+    if (cpu_has_hypervisor(env)) {
+        if (!(env->hpstate & HS_PRIV) && (env->pstate & PS_IE) &&
+            env->q_regs[0] != env->q_regs[1]) {
+            if (env->interrupt_index != TT_CPU_MONDO) {
+                trace_sparc64_cpu_check_irqs_set_irq(12, env->interrupt_index,
+                                                     TT_CPU_MONDO);
+                env->interrupt_index = TT_CPU_MONDO;
+                cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+            }
+            return;
+        }
+        if (env->interrupt_index == TT_CPU_MONDO) {
+            trace_sparc64_cpu_check_irqs_reset_irq(env->interrupt_index);
+            env->interrupt_index = 0;
+            cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+        }
+    }
     /*
      * check if TM or SM in SOFTINT are set
      * setting these also causes interrupt 14
@@ -151,6 +168,8 @@ void sparc_cpu_do_interrupt(CPUState *cs)
     int intno = cs->exception_index;
     trap_state *tsptr;
 
+    trace_sparc64_do_interrupt(env->upa_portid, intno, env->pc, env->hpstate,
+                               env->pstate, env->tl);
     if (qemu_loglevel_mask(CPU_LOG_INT)) {
         static int count;
         const char *name = sparc_exception_name(intno);
@@ -210,7 +229,10 @@ void sparc_cpu_do_interrupt(CPUState *cs)
 
     switch (intno) {
     case TT_IVEC:
-        if (!cpu_has_hypervisor(env)) {
+        if (cpu_has_hypervisor(env)) {
+            env->hpstate |= HS_PRIV;
+            env->pstate = PS_PEF | PS_PRIV;
+        } else {
             cpu_change_pstate(env, PS_PEF | PS_PRIV | PS_IG);
         }
         break;

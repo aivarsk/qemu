@@ -8,10 +8,15 @@ sun4u_iommu_mem_read(uint64_t addr, uint64_t val, int size) "addr: 0x%"PRIx64" v
 sun4u_iommu_mem_write(uint64_t addr, uint64_t val, int size) "addr: 0x%"PRIx64" val: 0x%"PRIx64" size: %d"
 sun4u_iommu_translate(uint64_t addr, uint64_t trans_addr, uint64_t tte) "xlate 0x%"PRIx64" => pa 0x%"PRIx64" tte: 0x%"PRIx64
 
+# niagara.c
+niagara_iob_write(uint64_t addr, uint64_t val, unsigned size) "addr=0x%"PRIx64" val=0x%"PRIx64" size=%u"
+
 # sparc64.c
 sparc64_cpu_ivec_raise_irq(int irq) "Raise IVEC IRQ %d"
 sparc64_cpu_ivec_dispatch(uint32_t src, uint32_t portid, unsigned int reg, uint32_t tstat, uint32_t tint, int treq, uint32_t stat) "IVEC dispatch src=%u portid=%u reg=%u tstat=0x%x tint=0x%x treq=0x%x -> stat=%u"
 sparc64_cpu_ivec_lower_irq(int irq) "Lower IVEC IRQ %d"
+sparc64_cpu_ivec_deliver(uint32_t portid, uint64_t d0) "IVEC deliver portid=%u d0=0x%"PRIx64
+sparc64_cpu_uvec_dispatch(uint32_t src, uint32_t portid, uint64_t val, uint32_t tstat, uint32_t stat) "UVEC dispatch src=%u portid=%u val=0x%"PRIx64" tstat=0x%x -> stat=%u"
 sparc64_cpu_tick_irq_disabled(void) "tick_irq: softint disabled"
 sparc64_cpu_tick_irq_fire(void) "tick_irq: fire"
 sparc64_cpu_stick_irq_disabled(void) "stick_irq: softint disabled"
