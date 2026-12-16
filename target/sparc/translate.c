@@ -1566,12 +1566,6 @@ static DisasASI resolve_asi(DisasContext *dc, int asi, MemOp memop)
     if (asi == -1) {
         /* Artificial "non-asi" case. */
         type = GET_ASI_DIRECT;
-#ifdef TARGET_SPARC64
-        if (dc->asi == ASI_REAL || dc->asi == ASI_REAL_IO ||
-            dc->asi == ASI_REAL_L || dc->asi == ASI_REAL_IO_L) {
-            mem_idx = MMU_PHYS_IDX;
-        }
-#endif
         goto done;
     }
 
