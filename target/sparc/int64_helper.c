@@ -273,9 +273,7 @@ static bool do_modify_softint(CPUSPARCState *env, uint32_t value)
         env->softint = value;
 #if !defined(CONFIG_USER_ONLY)
         if (cpu_interrupts_enabled(env)) {
-            bql_lock();
             cpu_check_irqs(env);
-            bql_unlock();
         }
 #endif
         return true;
@@ -285,21 +283,39 @@ static bool do_modify_softint(CPUSPARCState *env, uint32_t value)
 
 void HELPER(set_softint)(CPUSPARCState *env, uint64_t value)
 {
+#if !defined(CONFIG_USER_ONLY)
+    bql_lock();
+#endif
     if (do_modify_softint(env, env->softint | (uint32_t)value)) {
         trace_int_helper_set_softint(env->softint);
     }
+#if !defined(CONFIG_USER_ONLY)
+    bql_unlock();
+#endif
 }
 
 void HELPER(clear_softint)(CPUSPARCState *env, uint64_t value)
 {
+#if !defined(CONFIG_USER_ONLY)
+    bql_lock();
+#endif
     if (do_modify_softint(env, env->softint & (uint32_t)~value)) {
         trace_int_helper_clear_softint(env->softint);
     }
+#if !defined(CONFIG_USER_ONLY)
+    bql_unlock();
+#endif
 }
 
 void HELPER(write_softint)(CPUSPARCState *env, uint64_t value)
 {
+#if !defined(CONFIG_USER_ONLY)
+    bql_lock();
+#endif
     if (do_modify_softint(env, (uint32_t)value)) {
         trace_int_helper_write_softint(env->softint);
     }
+#if !defined(CONFIG_USER_ONLY)
+    bql_unlock();
+#endif
 }
