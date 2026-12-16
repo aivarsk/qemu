@@ -658,6 +658,7 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
      * - UltraSPARC IIi: SFSR and SFAR unmodified
      * - JPS1: SFAR updated and some fields of SFSR updated
      */
+    env->dmmu.sfar = address;
     env->dmmu.tag_access = (address & ~0x1fffULL) | context;
     cs->exception_index = TT_DMISS;
     return 1;
