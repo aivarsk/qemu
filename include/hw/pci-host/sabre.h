@@ -24,6 +24,8 @@ struct SabrePCIState {
 #define TYPE_SABRE_PCI_DEVICE "sabre-pci"
 OBJECT_DECLARE_SIMPLE_TYPE(SabrePCIState, SABRE_PCI_DEVICE)
 
+#define TYPE_PCICMU_PCI_DEVICE "pcicmu-pci"
+
 struct SabreState {
     PCIHostState parent_obj;
 
@@ -33,6 +35,8 @@ struct SabreState {
     MemoryRegion pci_config;
     MemoryRegion pci_mmio;
     MemoryRegion pci_ioport;
+    MemoryRegion cmu_regs;
+    MemoryRegion u2u_regs;
     uint64_t pci_irq_in;
     IOMMUState *iommu;
     PCIBridge *bridgeA;
@@ -41,10 +45,12 @@ struct SabreState {
     uint32_t pci_irq_map[8];
     uint32_t pci_err_irq_map[4];
     uint32_t obio_irq_map[32];
+    uint64_t cmu_irq_map[MAX_IVEC];
     qemu_irq ivec_irqs[MAX_IVEC];
     unsigned int irq_request;
     uint32_t reset_control;
     unsigned int nr_resets;
+    bool pcicmu;
 };
 
 #define TYPE_SABRE "sabre"

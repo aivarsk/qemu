@@ -635,6 +635,13 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 1, PBM_SPECIAL_BASE + 0x1000000ULL);
     /* pci_ioport */
     sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 2, PBM_SPECIAL_BASE + 0x2000000ULL);
+    if (sabre->pcicmu) {
+        /* CMU/IB interrupt registers and U2U translation registers */
+        sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 3,
+                        PBM_SPECIAL_BASE + 0x3000000ULL);
+        sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 4,
+                        PBM_SPECIAL_BASE + 0x3002000ULL);
+    }
 
     /* Wire up PCI interrupts to CPU */
     for (i = 0; i < IVEC_MAX; i++) {
