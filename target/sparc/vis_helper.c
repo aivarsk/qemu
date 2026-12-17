@@ -475,7 +475,7 @@ uint64_t HELPER(bshuffle)(uint64_t gsr, uint64_t src1, uint64_t src2)
 
     for (i = 0; i < 8; ++i) {
         unsigned e = (mask >> (28 - i*4)) & 0xf;
-        r.VIS_B64(i) = s.b[e ^ host];
+        r.VIS_B64(7 - i) = s.b[e ^ host];
     }
 
     return r.ll;
