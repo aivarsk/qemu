@@ -4450,6 +4450,20 @@ static bool do_done_retry(DisasContext *dc, bool done)
 TRANS(DONE, 64, do_done_retry, true)
 TRANS(RETRY, 64, do_done_retry, false)
 
+static bool do_sleep_suspend(DisasContext *dc)
+{
+    if (!avail_64(dc)) {
+        return false;
+    }
+    if (!supervisor(dc)) {
+        return raise_priv(dc);
+    }
+    return advance_pc(dc);
+}
+
+TRANS(SUSPEND, 64, do_sleep_suspend)
+TRANS(SLEEP, 64, do_sleep_suspend)
+
 /*
  * Major opcode 11 -- load and store instructions
  */
