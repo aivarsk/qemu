@@ -256,7 +256,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "TI-UltraSparc-I",
@@ -301,7 +301,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-III-Cu",
@@ -310,7 +310,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_3,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IIIi",
@@ -319,7 +319,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IV",
@@ -328,7 +328,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_4,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IV-plus",
@@ -337,7 +337,8 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_CMT,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_CMT |
+                    CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IIIi-plus",
@@ -346,7 +347,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_3,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-T1",
@@ -571,6 +572,7 @@ static const char * const feature_name[] = {
     [CPU_FEATURE_BIT_IMA] = "ima",
     [CPU_FEATURE_BIT_VIS4] = "vis4",
     [CPU_FEATURE_BIT_CRYPTO] = "crypto",
+    [CPU_FEATURE_BIT_TTE_SZ2] = "tte-sz2",
 #else
     [CPU_FEATURE_BIT_MUL] = "mul",
     [CPU_FEATURE_BIT_DIV] = "div",
@@ -998,6 +1000,8 @@ static const Property sparc_cpu_properties[] = {
                     CPU_FEATURE_BIT_VIS4, false),
     DEFINE_PROP_BIT("crypto",   SPARCCPU, env.def.features,
                     CPU_FEATURE_BIT_CRYPTO, false),
+    DEFINE_PROP_BIT("tte-sz2",  SPARCCPU, env.def.features,
+                    CPU_FEATURE_BIT_TTE_SZ2, false),
 #else
     DEFINE_PROP_BIT("mul",      SPARCCPU, env.def.features,
                     CPU_FEATURE_BIT_MUL, false),

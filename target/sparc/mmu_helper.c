@@ -503,18 +503,18 @@ static inline hwaddr ultrasparc_truncate_physical(uint64_t x)
 /* Returns true if TTE tag is valid and matches virtual address value
    in context requires virtual address mask value calculated from TTE
    entry size */
-static inline int ultrasparc_tag_match(SparcTLBEntry *tlb,
+static inline int ultrasparc_tag_match(CPUSPARCState *env, SparcTLBEntry *tlb,
                                        uint64_t address, uint64_t context,
                                        hwaddr *physical)
 {
-    uint64_t mask = -(8192ULL << 3 * TTE_PGSIZE(tlb->tte));
+    uint64_t mask = -(8192ULL << 3 * sparc_tte_pgsize(env, tlb->tte));
 
     /* valid, context match, virtual address match? */
     if (TTE_IS_VALID(tlb->tte) &&
         (TTE_IS_GLOBAL(tlb->tte) || tlb_compare_context(tlb, context))
         && compare_masked(address, tlb->tag, mask)) {
         /* decode physical address */
-        *physical = ((tlb->tte & mask) | (address & ~mask)) & 0x1ffffffe000ULL;
+        *physical = sparc_tte_pa(env, (tlb->tte & mask) | (address & ~mask));
         return 1;
     }
 
@@ -596,7 +596,7 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
 
     for (i = 0; i < 64; i++) {
         /* ctx match, vaddr match, valid? */
-        if (ultrasparc_tag_match(&env->dtlb[i], address, context,
+        if (ultrasparc_tag_match(env, &env->dtlb[i], address, context,
                                  &full->phys_addr)) {
             int do_fault = 0;
 
@@ -639,7 +639,9 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
                     full->prot |= PAGE_WRITE;
                 }
 
-                TTE_SET_USED(env->dtlb[i].tte);
+                if (!(env->def.features & CPU_FEATURE_TTE_SZ2)) {
+                    TTE_SET_USED(env->dtlb[i].tte);
+                }
 
                 return 0;
             }
@@ -698,7 +700,7 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
 
     for (i = 0; i < 64; i++) {
         /* ctx match, vaddr match, valid? */
-        if (ultrasparc_tag_match(&env->itlb[i],
+        if (ultrasparc_tag_match(env, &env->itlb[i],
                                  address, context, &full->phys_addr)) {
             /* access ok? */
             if (TTE_IS_PRIV(env->itlb[i].tte) && is_user) {
@@ -727,7 +729,9 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
                 return 1;
             }
             full->prot = PAGE_EXEC;
-            TTE_SET_USED(env->itlb[i].tte);
+            if (!(env->def.features & CPU_FEATURE_TTE_SZ2)) {
+                TTE_SET_USED(env->itlb[i].tte);
+            }
             return 0;
         }
     }
@@ -817,7 +821,7 @@ void dump_mmu(CPUSPARCState *env)
     } else {
         qemu_printf("DMMU dump\n");
         for (i = 0; i < 64; i++) {
-            switch (TTE_PGSIZE(env->dtlb[i].tte)) {
+            switch (sparc_tte_pgsize(env, env->dtlb[i].tte)) {
             default:
             case 0x0:
                 mask = "  8k";
@@ -831,13 +835,20 @@ void dump_mmu(CPUSPARCState *env)
             case 0x3:
                 mask = "  4M";
                 break;
+            case 0x4:
+                mask = " 32M";
+                break;
+            case 0x5:
+                mask = "256M";
+                break;
             }
             if (TTE_IS_VALID(env->dtlb[i].tte)) {
                 qemu_printf("[%02u] VA: %" PRIx64 ", PA: %llx"
                             ", %s, %s, %s, %s, ie %s, ctx %" PRId64 " %s\n",
                             i,
                             env->dtlb[i].tag & (uint64_t)~0x1fffULL,
-                            TTE_PA(env->dtlb[i].tte),
+                            (unsigned long long)sparc_tte_pa(env,
+                                                            env->dtlb[i].tte),
                             mask,
                             TTE_IS_PRIV(env->dtlb[i].tte) ? "priv" : "user",
                             TTE_IS_W_OK(env->dtlb[i].tte) ? "RW" : "RO",
@@ -856,7 +867,7 @@ void dump_mmu(CPUSPARCState *env)
     } else {
         qemu_printf("IMMU dump\n");
         for (i = 0; i < 64; i++) {
-            switch (TTE_PGSIZE(env->itlb[i].tte)) {
+            switch (sparc_tte_pgsize(env, env->itlb[i].tte)) {
             default:
             case 0x0:
                 mask = "  8k";
@@ -870,13 +881,20 @@ void dump_mmu(CPUSPARCState *env)
             case 0x3:
                 mask = "  4M";
                 break;
+            case 0x4:
+                mask = " 32M";
+                break;
+            case 0x5:
+                mask = "256M";
+                break;
             }
             if (TTE_IS_VALID(env->itlb[i].tte)) {
                 qemu_printf("[%02u] VA: %" PRIx64 ", PA: %llx"
                             ", %s, %s, %s, ctx %" PRId64 " %s\n",
                             i,
                             env->itlb[i].tag & (uint64_t)~0x1fffULL,
-                            TTE_PA(env->itlb[i].tte),
+                            (unsigned long long)sparc_tte_pa(env,
+                                                            env->itlb[i].tte),
                             mask,
                             TTE_IS_PRIV(env->itlb[i].tte) ? "priv" : "user",
                             TTE_IS_LOCKED(env->itlb[i].tte) ?

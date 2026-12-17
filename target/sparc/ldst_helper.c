@@ -138,7 +138,7 @@ static void replace_tlb_entry(SparcTLBEntry *tlb,
     if (TTE_IS_VALID(tlb->tte)) {
         CPUState *cs = env_cpu(env);
 
-        size = 8192ULL << 3 * TTE_PGSIZE(tlb->tte);
+        size = 8192ULL << 3 * sparc_tte_pgsize(env, tlb->tte);
         mask = 1ULL + ~size;
 
         va = tlb->tag & mask;
@@ -190,7 +190,7 @@ static void demap_tlb(SparcTLBEntry *tlb, target_ulong demap_addr,
                 /* demap page
                    will remove any entry matching VA */
                 mask = 0xffffffffffffe000ULL;
-                mask <<= 3 * ((tlb[i].tte >> 61) & 3);
+                mask <<= 3 * sparc_tte_pgsize(env1, tlb[i].tte);
 
                 if (!compare_masked(demap_addr, tlb[i].tag, mask)) {
                     continue;

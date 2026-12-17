@@ -309,7 +309,9 @@ enum {
 
 #define TTE_PGSIZE(tte)     (((tte) >> 61) & 3ULL)
 #define TTE_PGSIZE_UA2005(tte)     ((tte) & 7ULL)
+#define TTE_SZ2_BIT         (1ULL << 48)
 #define TTE_PA(tte)         ((tte) & 0x1ffffffe000ULL)
+#define TTE_PA_SZ2(tte)     ((tte) & 0x7ffffffe000ULL)
 
 /* UltraSPARC T1 specific */
 #define TLB_UST1_IS_REAL_BIT   (1ULL << 9)  /* Real translation entry */
@@ -691,6 +693,24 @@ hwaddr cpu_get_phys_page_nofault(CPUSPARCState *env, target_ulong addr,
 static inline int cpu_has_hypervisor(const CPUSPARCState *env1)
 {
     return env1->def.features & CPU_FEATURE_HYPV;
+}
+
+static inline int sparc_tte_pgsize(const CPUSPARCState *env, uint64_t tte)
+{
+    int sz = (tte >> 61) & 3;
+
+    if ((env->def.features & CPU_FEATURE_TTE_SZ2) && (tte & TTE_SZ2_BIT)) {
+        sz |= 4;
+    }
+    return sz;
+}
+
+static inline uint64_t sparc_tte_pa(const CPUSPARCState *env, uint64_t tte)
+{
+    if (env->def.features & CPU_FEATURE_TTE_SZ2) {
+        return TTE_PA_SZ2(tte);
+    }
+    return TTE_PA(tte);
 }
 
 static inline int cpu_hypervisor_mode(const CPUSPARCState *env1)
