@@ -232,12 +232,59 @@ static uint64_t sun4v_tte_to_sun4u(CPUSPARCState *env, uint64_t tag,
     return sun4u_tte;
 }
 
+#ifdef TARGET_SPARC64
+static unsigned int sparc_tlb_plru_victim(CPUSPARCState *env,
+                                          SparcTLBEntry *tlb, bool is_dtlb)
+{
+    uint64_t plru = is_dtlb ? env->dtlb_plru : env->itlb_plru;
+    uint64_t locked_mask = 0;
+    unsigned int node = 0, base = 0;
+    int level;
+
+    for (unsigned int i = 0; i < 64; i++) {
+        if (TTE_IS_LOCKED(tlb[i].tte)) {
+            locked_mask |= (1ULL << i);
+        }
+    }
+    if (locked_mask == UINT64_MAX) {
+        return 0;
+    }
+
+    for (level = 6; level > 0; level--) {
+        unsigned int width = 1U << level;
+        unsigned int half = width / 2;
+        unsigned int bit = (plru >> node) & 1;
+        uint64_t mask = (half == 32) ? 0xffffffffULL : ((1ULL << half) - 1);
+        uint64_t child_mask;
+
+        if (bit) {
+            child_mask = (locked_mask >> (base + half)) & mask;
+        } else {
+            child_mask = (locked_mask >> base) & mask;
+        }
+        if (child_mask == mask) {
+            bit ^= 1;
+        }
+        node = 2 * node + 1 + bit;
+        if (bit) {
+            base += half;
+        }
+    }
+    return base;
+}
+#endif
+
 static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
                                  uint64_t tlb_tag, uint64_t tlb_tte,
                                  const char *strmmu, CPUSPARCState *env1,
                                  uint64_t addr)
 {
-    unsigned int i, replace_used;
+    unsigned int i;
+#ifndef TARGET_SPARC64
+    unsigned int replace_used;
+#else
+    bool is_dtlb = (tlb == env1->dtlb);
+#endif
 
     tlb_tte = sun4v_tte_to_sun4u(env1, addr, tlb_tte);
     if (cpu_has_hypervisor(env1)) {
@@ -254,6 +301,9 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
                     DPRINTF_MMU("auto demap entry [%d] %lx->%lx\n", i, vaddr,
                                 new_vaddr);
                     replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+#ifdef TARGET_SPARC64
+                    sparc_tlb_plru_touch(env1, is_dtlb, i);
+#endif
                     return;
                 }
             }
@@ -264,6 +314,9 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
     for (i = 0; i < 64; i++) {
         if (!TTE_IS_VALID(tlb[i].tte)) {
             replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+#ifdef TARGET_SPARC64
+            sparc_tlb_plru_touch(env1, is_dtlb, i);
+#endif
 #ifdef DEBUG_MMU
             DPRINTF_MMU("%s lru replaced invalid entry [%i]\n", strmmu, i);
             dump_mmu(env1);
@@ -272,6 +325,15 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
         }
     }
 
+#ifdef TARGET_SPARC64
+    i = sparc_tlb_plru_victim(env1, tlb, is_dtlb);
+    replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+    sparc_tlb_plru_touch(env1, is_dtlb, i);
+#ifdef DEBUG_MMU
+    DPRINTF_MMU("%s plru replaced entry [%i]\n", strmmu, i);
+    dump_mmu(env1);
+#endif
+#else
     /* All entries are valid, try replacing unlocked entry */
 
     for (replace_used = 0; replace_used < 2; ++replace_used) {
@@ -304,6 +366,7 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
 #endif
     /* corner case: the last entry is replaced anyway */
     replace_tlb_entry(&tlb[63], tlb_tag, tlb_tte, env1);
+#endif
 }
 
 #endif
@@ -1801,6 +1864,7 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
             if (!(addr & TLB_UST1_IS_REAL_BIT)) {
                 replace_tlb_entry(&env->itlb[i], env->immu.tag_access,
                                   sun4v_tte_to_sun4u(env, addr, val), env);
+                sparc_tlb_plru_touch(env, false, i);
             }
 #ifdef DEBUG_MMU
             DPRINTF_MMU("immu data access replaced entry [%i]\n", i);
@@ -1883,6 +1947,7 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
             if (!(addr & TLB_UST1_IS_REAL_BIT)) {
                 replace_tlb_entry(&env->dtlb[i], env->dmmu.tag_access,
                                   sun4v_tte_to_sun4u(env, addr, val), env);
+                sparc_tlb_plru_touch(env, true, i);
             }
 #ifdef DEBUG_MMU
             DPRINTF_MMU("dmmu data access replaced entry [%i]\n", i);

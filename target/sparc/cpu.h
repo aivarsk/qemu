@@ -499,6 +499,8 @@ struct CPUArchState {
     SparcV9MMU dmmu;
     SparcTLBEntry itlb[64];
     SparcTLBEntry dtlb[64];
+    uint64_t itlb_plru;
+    uint64_t dtlb_plru;
     uint32_t mmu_version;
 #else
     uint32_t mmuregs[32];
@@ -657,6 +659,27 @@ static inline int tlb_compare_context(const SparcTLBEntry *tlb,
 {
     return compare_masked(context, tlb->tag, MMU_CONTEXT_MASK);
 }
+
+#ifdef TARGET_SPARC64
+static inline void sparc_tlb_plru_touch(CPUSPARCState *env, bool is_dtlb,
+                                        unsigned int idx)
+{
+    uint64_t *plru = is_dtlb ? &env->dtlb_plru : &env->itlb_plru;
+    unsigned int node = 0;
+    int level;
+
+    for (level = 5; level >= 0; level--) {
+        unsigned int bit = (idx >> level) & 1;
+
+        if (bit) {
+            *plru &= ~(1ULL << node);
+        } else {
+            *plru |= (1ULL << node);
+        }
+        node = 2 * node + 1 + bit;
+    }
+}
+#endif
 
 #endif
 

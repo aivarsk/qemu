@@ -642,6 +642,7 @@ static int get_physical_address_data(CPUSPARCState *env, CPUTLBEntryFull *full,
                 if (!(env->def.features & CPU_FEATURE_TTE_SZ2)) {
                     TTE_SET_USED(env->dtlb[i].tte);
                 }
+                sparc_tlb_plru_touch(env, true, i);
 
                 return 0;
             }
@@ -732,6 +733,7 @@ static int get_physical_address_code(CPUSPARCState *env, CPUTLBEntryFull *full,
             if (!(env->def.features & CPU_FEATURE_TTE_SZ2)) {
                 TTE_SET_USED(env->itlb[i].tte);
             }
+            sparc_tlb_plru_touch(env, false, i);
             return 0;
         }
     }
