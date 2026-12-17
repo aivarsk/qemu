@@ -217,6 +217,7 @@
 #define ASI_IMMU                0x50 /* Insn-MMU main register space    */
 #define ASI_IMMU_TSB_8KB_PTR    0x51 /* Insn-MMU 8KB TSB pointer reg    */
 #define ASI_IMMU_TSB_64KB_PTR   0x52 /* Insn-MMU 64KB TSB pointer reg   */
+#define ASI_DEVICE_SERIAL_ID    0x53 /* (VI) Device serial ID register  */
 #define ASI_ITLB_DATA_IN        0x54 /* Insn-MMU TLB data in reg        */
 #define ASI_ITLB_DATA_ACCESS    0x55 /* Insn-MMU TLB data access reg    */
 #define ASI_ITLB_TAG_READ       0x56 /* Insn-MMU TLB tag read reg       */
@@ -237,6 +238,7 @@
 #define ASI_IC_TAG              0x67 /* Insn cache tag/valid ram diag   */
 #define ASI_IC_STAG             0x68 /* (III) Insn cache snoop tag ram  */
 #define ASI_IC_PRE_DECODE       0x6e /* Insn cache pre-decode ram diag  */
+#define ASI_EIDR                0x6e /* (VI) Execution ID register      */
 #define ASI_IC_NEXT_FIELD       0x6f /* Insn cache next-field ram diag  */
 #define ASI_BRPRED_ARRAY        0x6f /* (III) Branch Prediction RAM diag*/
 #define ASI_BLK_AIUP            0x70 /* Primary, user, block load/store */

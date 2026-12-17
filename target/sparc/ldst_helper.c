@@ -1410,6 +1410,9 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
     case ASI_UPA_CONFIG: /* UPA config */
         ret = ((uint64_t)env->upa_portid & 0x1f) << 17;
         break;
+    case ASI_DEVICE_SERIAL_ID: /* Device serial ID, RO */
+        ret = 0;
+        break;
     case ASI_LSU_CONTROL: /* LSU */
         ret = env->lsu;
         break;
@@ -1575,9 +1578,14 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
     case ASI_AFSR:            /* E-cache asynchronous fault status */
     case ASI_AFAR:            /* E-cache asynchronous fault address */
     case ASI_EC_TAG_DATA:     /* E-cache tag data */
+    case ASI_EIDR:            /* (VI) Execution ID register */
+        if ((env->def.iu_version >> 48) == 0x04 &&
+            ((env->def.iu_version >> 32) & 0xff) >= 0x06) {
+            ret = env->upa_portid & 0x3fff;
+        }
+        break;
     case ASI_IC_INSTR:        /* I-cache instruction access */
     case ASI_IC_TAG:          /* I-cache tag access */
-    case ASI_IC_PRE_DECODE:   /* I-cache predecode */
     case ASI_IC_NEXT_FIELD:   /* I-cache LRU etc. */
     case ASI_EC_W:            /* E-cache tag */
     case ASI_EC_R:            /* E-cache tag */
