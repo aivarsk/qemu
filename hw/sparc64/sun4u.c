@@ -589,7 +589,7 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
                         const struct hwdef *hwdef)
 {
     MachineClass *mc = MACHINE_GET_CLASS(machine);
-    SPARCCPU *cpu = NULL;
+    SPARCCPU *cpu = NULL, *cpus[SUN4U_MAX_CPUS];
     Nvram *nvram;
     unsigned int i;
     uint64_t initrd_addr, initrd_size, kernel_addr, kernel_size, kernel_entry;
@@ -607,6 +607,7 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     for (i = 0; i < machine->smp.cpus && i < SUN4U_MAX_CPUS; i++) {
         SPARCCPU *c = sparc64_cpu_devinit(machine->cpu_type,
                                           hwdef->prom_addr, i, false);
+        cpus[i] = c;
         if (i == 0) {
             cpu = c;
         }
@@ -640,13 +641,21 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
         sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 3,
                         PBM_SPECIAL_BASE + 0x3000000ULL);
         sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 4,
-                        PBM_SPECIAL_BASE + 0x3002000ULL);
+                        PBM_SPECIAL_BASE + 0x3010000ULL);
     }
 
     /* Wire up PCI interrupts to CPU */
     for (i = 0; i < IVEC_MAX; i++) {
         qdev_connect_gpio_out_named(DEVICE(sabre), "ivec-irq", i,
             qdev_get_gpio_in_named(DEVICE(cpu), "ivec-irq", i));
+        if (sabre->pcicmu) {
+            unsigned int c;
+
+            for (c = 1; c < machine->smp.cpus && c < SUN4U_MAX_CPUS; c++) {
+                sabre->cpu_ivec_irqs[c][i] =
+                    qdev_get_gpio_in_named(DEVICE(cpus[c]), "ivec-irq", i);
+            }
+        }
     }
 
     pci_bus = PCI_HOST_BRIDGE(sabre)->bus;

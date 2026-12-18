@@ -60,11 +60,33 @@
 
 #define NO_IRQ_REQUEST (MAX_IVEC + 1)
 
+static inline unsigned int sabre_ivec_target(SabreState *s,
+                                             unsigned int irq_num)
+{
+    unsigned int slot;
+
+    if (!s->pcicmu) {
+        return 0;
+    }
+    slot = (s->cmu_irq_map[irq_num & 0x1f] >> 26) & 0x1f;
+    if (slot < ARRAY_SIZE(s->u2u_tgt) &&
+        s->u2u_tgt[slot] < SABRE_MAX_CPUS) {
+        return s->u2u_tgt[slot];
+    }
+    return 0;
+}
+
 static inline void sabre_set_request(SabreState *s, unsigned int irq_num)
 {
+    unsigned int target = sabre_ivec_target(s, irq_num);
+
     trace_sabre_set_request(irq_num);
     s->irq_request = irq_num;
-    qemu_set_irq(s->ivec_irqs[irq_num], 1);
+    if (target) {
+        qemu_set_irq(s->cpu_ivec_irqs[target][irq_num], 1);
+    } else {
+        qemu_set_irq(s->ivec_irqs[irq_num], 1);
+    }
 }
 
 static inline bool sabre_irq_enabled(SabreState *s, unsigned int ino)
@@ -73,7 +95,7 @@ static inline bool sabre_irq_enabled(SabreState *s, unsigned int ino)
         return false;
     }
     if (s->pcicmu) {
-        return s->cmu_irq_map[ino] & PBM_PCI_IMR_ENABLED;
+        return s->cmu_irq_map[ino & 0x1f] & PBM_PCI_IMR_ENABLED;
     }
     if (ino < 32) {
         return s->pci_irq_map[ino >> 2] & PBM_PCI_IMR_ENABLED;
@@ -96,8 +118,11 @@ static inline void sabre_check_irqs(SabreState *s)
     }
     if (s->pcicmu) {
         for (i = 0; i < MAX_IVEC; i++) {
-            if ((s->pci_irq_in & (1ULL << i)) && sabre_irq_enabled(s, i)) {
-                sabre_set_request(s, i);
+            uint64_t imr = s->cmu_irq_map[i & 0x1f];
+
+            if ((s->pci_irq_in & (1ULL << i)) &&
+                (imr & PBM_PCI_IMR_ENABLED)) {
+                sabre_set_request(s, imr & 0x3f);
                 return;
             }
         }
@@ -123,8 +148,14 @@ static inline void sabre_check_irqs(SabreState *s)
 
 static inline void sabre_clear_request(SabreState *s, unsigned int irq_num)
 {
+    unsigned int target = sabre_ivec_target(s, irq_num);
+
     trace_sabre_clear_request(irq_num);
-    qemu_set_irq(s->ivec_irqs[irq_num], 0);
+    if (target) {
+        qemu_set_irq(s->cpu_ivec_irqs[target][irq_num], 0);
+    } else {
+        qemu_set_irq(s->ivec_irqs[irq_num], 0);
+    }
     s->irq_request = NO_IRQ_REQUEST;
 }
 
@@ -278,14 +309,16 @@ static void pcicmu_regs_write(void *opaque, hwaddr addr,
     if (addr >= 0x1000 && addr < 0x1200) {
         ino = (addr - 0x1000) >> 3;
         s->cmu_irq_map[ino] = val;
-        if ((s->irq_request == ino) && !(val & PBM_PCI_IMR_ENABLED)) {
-            sabre_clear_request(s, ino);
+        if (s->irq_request != NO_IRQ_REQUEST &&
+            (s->irq_request & 0x1f) == ino && !(val & PBM_PCI_IMR_ENABLED)) {
+            sabre_clear_request(s, s->irq_request);
         }
         sabre_check_irqs(s);
     } else if (addr >= 0x1800 && addr < 0x1a00) {
         ino = (addr - 0x1800) >> 3;
-        if (s->irq_request == ino) {
-            sabre_clear_request(s, ino);
+        if (s->irq_request != NO_IRQ_REQUEST &&
+            (s->irq_request & 0x1f) == ino) {
+            sabre_clear_request(s, s->irq_request);
         }
         sabre_check_irqs(s);
     }
@@ -317,12 +350,25 @@ static const MemoryRegionOps pcicmu_regs_ops = {
 
 static uint64_t pcicmu_u2u_read(void *opaque, hwaddr addr, unsigned size)
 {
+    SabreState *s = opaque;
+
+    if (addr == 8) {
+        return PCICMU_PORTID;
+    }
+    if (addr >= 0x10 && addr < 0x50) {
+        return s->u2u_tgt[(addr - 0x10) >> 2];
+    }
     return 0;
 }
 
 static void pcicmu_u2u_write(void *opaque, hwaddr addr,
                              uint64_t val, unsigned size)
 {
+    SabreState *s = opaque;
+
+    if (addr >= 0x10 && addr < 0x50) {
+        s->u2u_tgt[(addr - 0x10) >> 2] = val;
+    }
 }
 
 static const MemoryRegionOps pcicmu_u2u_ops = {
@@ -389,6 +435,16 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
 
     trace_sabre_pci_set_irq(irq_num, level);
 
+    if (s->pcicmu) {
+        if (level) {
+            s->pci_irq_in |= 1ULL << irq_num;
+        } else {
+            s->pci_irq_in &= ~(1ULL << irq_num);
+        }
+        sabre_check_irqs(s);
+        return;
+    }
+
     /* PCI IRQ map onto the first 32 INO.  */
     if (irq_num < 32) {
         if (level) {
@@ -437,6 +493,7 @@ static void sabre_reset(DeviceState *d)
     for (i = 0; i < MAX_IVEC; i++) {
         s->cmu_irq_map[i] &= ~PBM_PCI_IMR_ENABLED;
     }
+    memset(s->u2u_tgt, 0, sizeof(s->u2u_tgt));
 
     s->irq_request = NO_IRQ_REQUEST;
     s->pci_irq_in = 0ULL;
@@ -544,7 +601,7 @@ static void sabre_init(Object *obj)
 
     /* at region 3 */
     memory_region_init_io(&s->cmu_regs, OBJECT(s), &pcicmu_regs_ops, s,
-                          "pcicmu-regs", 0x2000);
+                          "pcicmu-regs", 0x10000);
     sysbus_init_mmio(sbd, &s->cmu_regs);
 
     /* at region 4 */
