@@ -309,7 +309,9 @@ enum {
 
 #define TTE_PGSIZE(tte)     (((tte) >> 61) & 3ULL)
 #define TTE_PGSIZE_UA2005(tte)     ((tte) & 7ULL)
+#define TTE_SZ2_BIT         (1ULL << 48)
 #define TTE_PA(tte)         ((tte) & 0x1ffffffe000ULL)
+#define TTE_PA_SZ2(tte)     ((tte) & 0x7ffffffe000ULL)
 
 /* UltraSPARC T1 specific */
 #define TLB_UST1_IS_REAL_BIT   (1ULL << 9)  /* Real translation entry */
@@ -497,6 +499,8 @@ struct CPUArchState {
     SparcV9MMU dmmu;
     SparcTLBEntry itlb[64];
     SparcTLBEntry dtlb[64];
+    uint64_t itlb_plru;
+    uint64_t dtlb_plru;
     uint32_t mmu_version;
 #else
     uint32_t mmuregs[32];
@@ -534,8 +538,15 @@ struct CPUArchState {
     uint64_t scratch[8];
     CPUTimer *hstick; // UA 2005
     /* Interrupt vector registers */
+    uint32_t upa_portid;
     uint64_t ivec_status;
     uint64_t ivec_data[3];
+    uint64_t out_ivec_data[3];
+    uint64_t intr_dispatch_stat;
+    uint64_t ivec_irq_deferred;
+    uint64_t pending_ivec_data[3];
+    uint32_t pending_ivec_portid;
+    bool pending_ivec_valid;
     uint32_t softint;
 #define SOFTINT_TIMER   1
 #define SOFTINT_STIMER  (1 << 16)
@@ -649,6 +660,27 @@ static inline int tlb_compare_context(const SparcTLBEntry *tlb,
     return compare_masked(context, tlb->tag, MMU_CONTEXT_MASK);
 }
 
+#ifdef TARGET_SPARC64
+static inline void sparc_tlb_plru_touch(CPUSPARCState *env, bool is_dtlb,
+                                        unsigned int idx)
+{
+    uint64_t *plru = is_dtlb ? &env->dtlb_plru : &env->itlb_plru;
+    unsigned int node = 0;
+    int level;
+
+    for (level = 5; level >= 0; level--) {
+        unsigned int bit = (idx >> level) & 1;
+
+        if (bit) {
+            *plru &= ~(1ULL << node);
+        } else {
+            *plru |= (1ULL << node);
+        }
+        node = 2 * node + 1 + bit;
+    }
+}
+#endif
+
 #endif
 
 /* cpu-exec.c */
@@ -684,6 +716,24 @@ hwaddr cpu_get_phys_page_nofault(CPUSPARCState *env, target_ulong addr,
 static inline int cpu_has_hypervisor(const CPUSPARCState *env1)
 {
     return env1->def.features & CPU_FEATURE_HYPV;
+}
+
+static inline int sparc_tte_pgsize(const CPUSPARCState *env, uint64_t tte)
+{
+    int sz = (tte >> 61) & 3;
+
+    if ((env->def.features & CPU_FEATURE_TTE_SZ2) && (tte & TTE_SZ2_BIT)) {
+        sz |= 4;
+    }
+    return sz;
+}
+
+static inline uint64_t sparc_tte_pa(const CPUSPARCState *env, uint64_t tte)
+{
+    if (env->def.features & CPU_FEATURE_TTE_SZ2) {
+        return TTE_PA_SZ2(tte);
+    }
+    return TTE_PA(tte);
 }
 
 static inline int cpu_hypervisor_mode(const CPUSPARCState *env1)

@@ -24,6 +24,7 @@
 
 
 #include "qemu/osdep.h"
+#include "qemu/main-loop.h"
 #include "qapi/error.h"
 #include "target/sparc/cpu.h"
 #include "hw/core/boards.h"
@@ -34,6 +35,59 @@
 
 
 #define TICK_MAX             0x7fffffffffffffffULL
+
+static void sparc64_cpu_ivec_deliver(CPUState *cs, const uint64_t *data)
+{
+    CPUSPARCState *env = cpu_env(cs);
+
+    env->ivec_data[0] = data[0];
+    env->ivec_data[1] = data[1];
+    env->ivec_data[2] = data[2];
+    env->interrupt_index = TT_IVEC;
+    env->ivec_status |= 0x20;
+    cs->halted = 0;
+    cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+    qemu_cpu_kick(cs);
+}
+
+void sparc64_cpu_ivec_drain(CPUState *cs)
+{
+    CPUSPARCState *env = cpu_env(cs);
+    CPUState *scs;
+    uint64_t data[3];
+    int irq;
+
+    g_assert(bql_locked());
+    if (env->ivec_status & 0x20) {
+        return;
+    }
+
+    CPU_FOREACH(scs) {
+        CPUSPARCState *senv = &SPARC_CPU(scs)->env;
+
+        if (senv->pending_ivec_valid &&
+            senv->pending_ivec_portid == env->upa_portid) {
+            senv->pending_ivec_valid = false;
+            senv->intr_dispatch_stat = 0;
+            trace_sparc64_cpu_ivec_dispatch(senv->upa_portid, env->upa_portid,
+                                            7, env->ivec_status,
+                                            env->interrupt_index,
+                                            cs->interrupt_request, 0);
+            sparc64_cpu_ivec_deliver(cs, senv->pending_ivec_data);
+            return;
+        }
+    }
+
+    irq = ctz64(env->ivec_irq_deferred);
+    if (irq < IVEC_MAX) {
+        env->ivec_irq_deferred &= ~(1ULL << irq);
+        data[0] = (0x1f << 6) | irq;
+        data[1] = 0;
+        data[2] = 0;
+        trace_sparc64_cpu_ivec_raise_irq(irq);
+        sparc64_cpu_ivec_deliver(cs, data);
+    }
+}
 
 static void cpu_kick_irq(SPARCCPU *cpu)
 {
@@ -48,27 +102,25 @@ static void cpu_kick_irq(SPARCCPU *cpu)
 void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level)
 {
     SPARCCPU *cpu = opaque;
+    CPUState *cs = CPU(cpu);
     CPUSPARCState *env = &cpu->env;
-    CPUState *cs;
+    uint64_t data[3] = { (0x1f << 6) | irq, 0, 0 };
 
+    g_assert(bql_locked());
     if (level) {
         if (!(env->ivec_status & 0x20)) {
             trace_sparc64_cpu_ivec_raise_irq(irq);
-            cs = CPU(cpu);
-            cs->halted = 0;
-            env->interrupt_index = TT_IVEC;
-            env->ivec_status |= 0x20;
-            env->ivec_data[0] = (0x1f << 6) | irq;
-            env->ivec_data[1] = 0;
-            env->ivec_data[2] = 0;
-            cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+            sparc64_cpu_ivec_deliver(cs, data);
+        } else {
+            env->ivec_irq_deferred |= 1ULL << irq;
         }
     } else {
-        if (env->ivec_status & 0x20) {
+        env->ivec_irq_deferred &= ~(1ULL << irq);
+        if ((env->ivec_status & 0x20) && env->ivec_data[0] == data[0]) {
             trace_sparc64_cpu_ivec_lower_irq(irq);
-            cs = CPU(cpu);
             env->ivec_status &= ~0x20;
-            cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+            cpu_check_irqs(env);
+            sparc64_cpu_ivec_drain(cs);
         }
     }
 }
@@ -262,7 +314,61 @@ void cpu_tick_set_limit(CPUTimer *timer, uint64_t limit)
     }
 }
 
-SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr)
+void sparc64_cpu_ivec_dispatch(CPUSPARCState *env, uint64_t addr, uint64_t val)
+{
+    CPUState *cs;
+    uint32_t portid = (addr >> 14) & 0x1f;
+    unsigned int reg = (addr >> 4) & 0x7;
+
+    switch (reg) {
+    case 4:
+    case 5:
+    case 6:
+        env->out_ivec_data[reg - 4] = val;
+        return;
+    case 7:
+        bql_lock();
+        env->pending_ivec_portid = portid;
+        memcpy(env->pending_ivec_data, env->out_ivec_data,
+               sizeof(env->pending_ivec_data));
+        env->pending_ivec_valid = true;
+        env->intr_dispatch_stat = 0x1;
+        CPU_FOREACH(cs) {
+            CPUSPARCState *tenv = &SPARC_CPU(cs)->env;
+
+            if (tenv->upa_portid != portid) {
+                continue;
+            }
+            if (!(tenv->ivec_status & 0x20)) {
+                env->pending_ivec_valid = false;
+                env->intr_dispatch_stat = 0;
+                trace_sparc64_cpu_ivec_dispatch(env->upa_portid, portid, reg,
+                                                tenv->ivec_status,
+                                                tenv->interrupt_index,
+                                                cs->interrupt_request, 0);
+                sparc64_cpu_ivec_deliver(cs, env->pending_ivec_data);
+            } else {
+                trace_sparc64_cpu_ivec_dispatch(env->upa_portid, portid, reg,
+                                                tenv->ivec_status,
+                                                tenv->interrupt_index,
+                                                cs->interrupt_request, 1);
+            }
+            bql_unlock();
+            return;
+        }
+        env->pending_ivec_valid = false;
+        env->intr_dispatch_stat = 0x2;
+        trace_sparc64_cpu_ivec_dispatch(env->upa_portid, portid, reg,
+                                        0, 0, 0, 2);
+        bql_unlock();
+        break;
+    default:
+        break;
+    }
+}
+
+SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr,
+                              uint32_t upa_portid, bool start_powered_off)
 {
     SPARCCPU *cpu;
     CPUSPARCState *env;
@@ -273,6 +379,10 @@ SPARCCPU *sparc64_cpu_devinit(const char *cpu_type, uint64_t prom_addr)
     uint32_t hstick_frequency = 100 * 1000000;
 
     cpu = SPARC_CPU(object_new(cpu_type));
+    object_property_set_uint(OBJECT(cpu), "upa-portid", upa_portid,
+                             &error_abort);
+    object_property_set_bool(OBJECT(cpu), "start-powered-off",
+                             start_powered_off, &error_abort);
     qdev_init_gpio_in_named(DEVICE(cpu), sparc64_cpu_set_ivec_irq,
                             "ivec-irq", IVEC_MAX);
     qdev_realize(DEVICE(cpu), NULL, &error_fatal);

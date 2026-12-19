@@ -53,6 +53,7 @@
 #define UDIDETCR1            0x7B
 
 static void cmd646_update_irq(PCIDevice *pd);
+static void cmd646_mrdmode_write(PCIDevice *pd, uint8_t val);
 
 static void cmd646_update_dma_interrupts(PCIDevice *pd)
 {
@@ -139,10 +140,7 @@ static void bmdma_write(void *opaque, hwaddr addr,
         bmdma_cmd_writeb(bm, val);
         break;
     case 1:
-        pci_dev->config[MRDMODE] =
-            (pci_dev->config[MRDMODE] & ~0x30) | (val & 0x30);
-        cmd646_update_dma_interrupts(pci_dev);
-        cmd646_update_irq(pci_dev);
+        cmd646_mrdmode_write(pci_dev, val);
         break;
     case 2:
         bmdma_status_writeb(bm, val);
@@ -182,11 +180,12 @@ static void bmdma_setup_bar(PCIIDEState *d)
 
 static void cmd646_update_irq(PCIDevice *pd)
 {
+    PCIIDEState *d = PCI_IDE(pd);
     int pci_level;
 
-    pci_level = ((pd->config[MRDMODE] & MRDMODE_INTR_CH0) &&
+    pci_level = ((d->irq_level & 0x1) &&
                  !(pd->config[MRDMODE] & MRDMODE_BLK_CH0)) ||
-        ((pd->config[MRDMODE] & MRDMODE_INTR_CH1) &&
+        ((d->irq_level & 0x2) &&
          !(pd->config[MRDMODE] & MRDMODE_BLK_CH1));
     pci_set_irq(pd, pci_level);
 }
@@ -200,10 +199,19 @@ static void cmd646_set_irq(void *opaque, int channel, int level)
 
     irq_mask = MRDMODE_INTR_CH0 << channel;
     if (level) {
+        d->irq_level |= 1 << channel;
         pd->config[MRDMODE] |= irq_mask;
     } else {
-        pd->config[MRDMODE] &= ~irq_mask;
+        d->irq_level &= ~(1 << channel);
     }
+    cmd646_update_dma_interrupts(pd);
+    cmd646_update_irq(pd);
+}
+
+static void cmd646_mrdmode_write(PCIDevice *pd, uint8_t val)
+{
+    pd->config[MRDMODE] &= ~(val & (MRDMODE_INTR_CH0 | MRDMODE_INTR_CH1));
+    pd->config[MRDMODE] = (pd->config[MRDMODE] & ~0x33) | (val & 0x33);
     cmd646_update_dma_interrupts(pd);
     cmd646_update_irq(pd);
 }
@@ -211,11 +219,16 @@ static void cmd646_set_irq(void *opaque, int channel, int level)
 static void cmd646_reset(DeviceState *dev)
 {
     PCIIDEState *d = PCI_IDE(dev);
+    PCIDevice *pd = PCI_DEVICE(dev);
     unsigned int i;
 
     for (i = 0; i < 2; i++) {
         ide_bus_reset(&d->bus[i], IDE_RESET_HARDWARE);
     }
+    d->irq_level = 0;
+    pd->config[MRDMODE] &= ~(MRDMODE_INTR_CH0 | MRDMODE_INTR_CH1);
+    cmd646_update_dma_interrupts(pd);
+    cmd646_update_irq(pd);
 }
 
 static uint32_t cmd646_pci_config_read(PCIDevice *d,
@@ -267,7 +280,7 @@ static void pci_cmd646_ide_realize(PCIDevice *dev, Error **errp)
     dev->w1cmask[CFR] = CFR_INTR_CH0;
     dev->wmask[ARTTIM23] = 0x0;
     dev->w1cmask[ARTTIM23] = ARTTIM23_INTR_CH1;
-    dev->wmask[MRDMODE] = 0x0;
+    dev->wmask[MRDMODE] = 0x33;
     dev->w1cmask[MRDMODE] = MRDMODE_INTR_CH0 | MRDMODE_INTR_CH1;
 
     memory_region_init_io(&d->data_bar[0], OBJECT(d), &pci_ide_data_le_ops,

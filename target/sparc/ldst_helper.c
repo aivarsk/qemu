@@ -28,6 +28,10 @@
 #include "exec/target_page.h"
 #include "accel/tcg/cpu-ldst.h"
 #include "system/memory.h"
+#ifndef CONFIG_USER_ONLY
+#include "hw/sparc/sparc64.h"
+#include "qemu/main-loop.h"
+#endif
 #ifdef CONFIG_USER_ONLY
 #include "user/page-protection.h"
 #endif
@@ -134,7 +138,7 @@ static void replace_tlb_entry(SparcTLBEntry *tlb,
     if (TTE_IS_VALID(tlb->tte)) {
         CPUState *cs = env_cpu(env);
 
-        size = 8192ULL << 3 * TTE_PGSIZE(tlb->tte);
+        size = 8192ULL << 3 * sparc_tte_pgsize(env, tlb->tte);
         mask = 1ULL + ~size;
 
         va = tlb->tag & mask;
@@ -186,7 +190,7 @@ static void demap_tlb(SparcTLBEntry *tlb, target_ulong demap_addr,
                 /* demap page
                    will remove any entry matching VA */
                 mask = 0xffffffffffffe000ULL;
-                mask <<= 3 * ((tlb[i].tte >> 61) & 3);
+                mask <<= 3 * sparc_tte_pgsize(env1, tlb[i].tte);
 
                 if (!compare_masked(demap_addr, tlb[i].tag, mask)) {
                     continue;
@@ -228,12 +232,59 @@ static uint64_t sun4v_tte_to_sun4u(CPUSPARCState *env, uint64_t tag,
     return sun4u_tte;
 }
 
+#ifdef TARGET_SPARC64
+static unsigned int sparc_tlb_plru_victim(CPUSPARCState *env,
+                                          SparcTLBEntry *tlb, bool is_dtlb)
+{
+    uint64_t plru = is_dtlb ? env->dtlb_plru : env->itlb_plru;
+    uint64_t locked_mask = 0;
+    unsigned int node = 0, base = 0;
+    int level;
+
+    for (unsigned int i = 0; i < 64; i++) {
+        if (TTE_IS_LOCKED(tlb[i].tte)) {
+            locked_mask |= (1ULL << i);
+        }
+    }
+    if (locked_mask == UINT64_MAX) {
+        return 0;
+    }
+
+    for (level = 6; level > 0; level--) {
+        unsigned int width = 1U << level;
+        unsigned int half = width / 2;
+        unsigned int bit = (plru >> node) & 1;
+        uint64_t mask = (half == 32) ? 0xffffffffULL : ((1ULL << half) - 1);
+        uint64_t child_mask;
+
+        if (bit) {
+            child_mask = (locked_mask >> (base + half)) & mask;
+        } else {
+            child_mask = (locked_mask >> base) & mask;
+        }
+        if (child_mask == mask) {
+            bit ^= 1;
+        }
+        node = 2 * node + 1 + bit;
+        if (bit) {
+            base += half;
+        }
+    }
+    return base;
+}
+#endif
+
 static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
                                  uint64_t tlb_tag, uint64_t tlb_tte,
                                  const char *strmmu, CPUSPARCState *env1,
                                  uint64_t addr)
 {
-    unsigned int i, replace_used;
+    unsigned int i;
+#ifndef TARGET_SPARC64
+    unsigned int replace_used;
+#else
+    bool is_dtlb = (tlb == env1->dtlb);
+#endif
 
     tlb_tte = sun4v_tte_to_sun4u(env1, addr, tlb_tte);
     if (cpu_has_hypervisor(env1)) {
@@ -250,6 +301,9 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
                     DPRINTF_MMU("auto demap entry [%d] %lx->%lx\n", i, vaddr,
                                 new_vaddr);
                     replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+#ifdef TARGET_SPARC64
+                    sparc_tlb_plru_touch(env1, is_dtlb, i);
+#endif
                     return;
                 }
             }
@@ -260,6 +314,9 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
     for (i = 0; i < 64; i++) {
         if (!TTE_IS_VALID(tlb[i].tte)) {
             replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+#ifdef TARGET_SPARC64
+            sparc_tlb_plru_touch(env1, is_dtlb, i);
+#endif
 #ifdef DEBUG_MMU
             DPRINTF_MMU("%s lru replaced invalid entry [%i]\n", strmmu, i);
             dump_mmu(env1);
@@ -268,6 +325,15 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
         }
     }
 
+#ifdef TARGET_SPARC64
+    i = sparc_tlb_plru_victim(env1, tlb, is_dtlb);
+    replace_tlb_entry(&tlb[i], tlb_tag, tlb_tte, env1);
+    sparc_tlb_plru_touch(env1, is_dtlb, i);
+#ifdef DEBUG_MMU
+    DPRINTF_MMU("%s plru replaced entry [%i]\n", strmmu, i);
+    dump_mmu(env1);
+#endif
+#else
     /* All entries are valid, try replacing unlocked entry */
 
     for (replace_used = 0; replace_used < 2; ++replace_used) {
@@ -300,6 +366,7 @@ static void replace_tlb_1bit_lru(SparcTLBEntry *tlb,
 #endif
     /* corner case: the last entry is replaced anyway */
     replace_tlb_entry(&tlb[63], tlb_tag, tlb_tte, env1);
+#endif
 }
 
 #endif
@@ -1404,7 +1471,10 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
         g_assert_not_reached();
 
     case ASI_UPA_CONFIG: /* UPA config */
-        /* XXX */
+        ret = ((uint64_t)env->upa_portid & 0x1f) << 17;
+        break;
+    case ASI_DEVICE_SERIAL_ID: /* Device serial ID, RO */
+        ret = 0;
         break;
     case ASI_LSU_CONTROL: /* LSU */
         ret = env->lsu;
@@ -1528,6 +1598,7 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
             break;
         }
     case ASI_INTR_DISPATCH_STAT: /* Interrupt dispatch, RO */
+        ret = env->intr_dispatch_stat;
         break;
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
         ret = env->ivec_status;
@@ -1570,9 +1641,14 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
     case ASI_AFSR:            /* E-cache asynchronous fault status */
     case ASI_AFAR:            /* E-cache asynchronous fault address */
     case ASI_EC_TAG_DATA:     /* E-cache tag data */
+    case ASI_EIDR:            /* (VI) Execution ID register */
+        if ((env->def.iu_version >> 48) == 0x04 &&
+            ((env->def.iu_version >> 32) & 0xff) >= 0x06) {
+            ret = env->upa_portid & 0x3fff;
+        }
+        break;
     case ASI_IC_INSTR:        /* I-cache instruction access */
     case ASI_IC_TAG:          /* I-cache tag access */
-    case ASI_IC_PRE_DECODE:   /* I-cache predecode */
     case ASI_IC_NEXT_FIELD:   /* I-cache LRU etc. */
     case ASI_EC_W:            /* E-cache tag */
     case ASI_EC_R:            /* E-cache tag */
@@ -1788,6 +1864,7 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
             if (!(addr & TLB_UST1_IS_REAL_BIT)) {
                 replace_tlb_entry(&env->itlb[i], env->immu.tag_access,
                                   sun4v_tte_to_sun4u(env, addr, val), env);
+                sparc_tlb_plru_touch(env, false, i);
             }
 #ifdef DEBUG_MMU
             DPRINTF_MMU("immu data access replaced entry [%i]\n", i);
@@ -1870,6 +1947,7 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
             if (!(addr & TLB_UST1_IS_REAL_BIT)) {
                 replace_tlb_entry(&env->dtlb[i], env->dmmu.tag_access,
                                   sun4v_tte_to_sun4u(env, addr, val), env);
+                sparc_tlb_plru_touch(env, true, i);
             }
 #ifdef DEBUG_MMU
             DPRINTF_MMU("dmmu data access replaced entry [%i]\n", i);
@@ -1881,7 +1959,18 @@ void HELPER(st_asi)(CPUSPARCState *env, target_ulong addr, target_ulong val,
         demap_tlb(env->dtlb, addr, "dmmu", env);
         return;
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
+#ifndef CONFIG_USER_ONLY
+        bql_lock();
         env->ivec_status = val & 0x20;
+        cpu_check_irqs(env);
+        if (!(env->ivec_status & 0x20)) {
+            sparc64_cpu_ivec_drain(cs);
+        }
+        bql_unlock();
+#endif
+        return;
+    case ASI_INTR_W: /* Interrupt vector dispatch, WO */
+        sparc64_cpu_ivec_dispatch(env, addr, val);
         return;
     case ASI_SCRATCHPAD: /* UA2005 privileged scratchpad */
         if (unlikely((addr >= 0x20) && (addr < 0x30))) {

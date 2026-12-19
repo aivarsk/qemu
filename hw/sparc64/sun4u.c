@@ -297,7 +297,7 @@ static const MemoryRegionOps power_mem_ops = {
     .write = power_mem_write,
     .endianness = DEVICE_BIG_ENDIAN,
     .valid = {
-        .min_access_size = 4,
+        .min_access_size = 1,
         .max_access_size = 4,
     },
 };
@@ -582,12 +582,14 @@ static const TypeInfo ram_info = {
     .class_init    = ram_class_init,
 };
 
+#define SUN4U_MAX_CPUS 4
+
 static void sun4uv_init(MemoryRegion *address_space_mem,
                         MachineState *machine,
                         const struct hwdef *hwdef)
 {
     MachineClass *mc = MACHINE_GET_CLASS(machine);
-    SPARCCPU *cpu;
+    SPARCCPU *cpu = NULL, *cpus[SUN4U_MAX_CPUS];
     Nvram *nvram;
     unsigned int i;
     uint64_t initrd_addr, initrd_size, kernel_addr, kernel_size, kernel_entry;
@@ -602,7 +604,14 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     bool onboard_nic;
 
     /* init CPUs */
-    cpu = sparc64_cpu_devinit(machine->cpu_type, hwdef->prom_addr);
+    for (i = 0; i < machine->smp.cpus && i < SUN4U_MAX_CPUS; i++) {
+        SPARCCPU *c = sparc64_cpu_devinit(machine->cpu_type,
+                                          hwdef->prom_addr, i, false);
+        cpus[i] = c;
+        if (i == 0) {
+            cpu = c;
+        }
+    }
 
     /* IOMMU */
     iommu = qdev_new(TYPE_SUN4U_IOMMU);
@@ -627,11 +636,26 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 1, PBM_SPECIAL_BASE + 0x1000000ULL);
     /* pci_ioport */
     sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 2, PBM_SPECIAL_BASE + 0x2000000ULL);
+    if (sabre->pcicmu) {
+        /* CMU/IB interrupt registers and U2U translation registers */
+        sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 3,
+                        PBM_SPECIAL_BASE + 0x3000000ULL);
+        sysbus_mmio_map(SYS_BUS_DEVICE(sabre), 4,
+                        PBM_SPECIAL_BASE + 0x3010000ULL);
+    }
 
     /* Wire up PCI interrupts to CPU */
     for (i = 0; i < IVEC_MAX; i++) {
         qdev_connect_gpio_out_named(DEVICE(sabre), "ivec-irq", i,
             qdev_get_gpio_in_named(DEVICE(cpu), "ivec-irq", i));
+        if (sabre->pcicmu) {
+            unsigned int c;
+
+            for (c = 1; c < machine->smp.cpus && c < SUN4U_MAX_CPUS; c++) {
+                sabre->cpu_ivec_irqs[c][i] =
+                    qdev_get_gpio_in_named(DEVICE(cpus[c]), "ivec-irq", i);
+            }
+        }
     }
 
     pci_bus = PCI_HOST_BRIDGE(sabre)->bus;
@@ -856,7 +880,7 @@ static void sun4u_class_init(ObjectClass *oc, const void *data)
     mc->desc = "Sun4u platform";
     mc->init = sun4u_init;
     mc->block_default_type = IF_IDE;
-    mc->max_cpus = 1; /* XXX for now */
+    mc->max_cpus = SUN4U_MAX_CPUS;
     mc->is_default = true;
     mc->default_boot_order = "c";
     mc->default_cpu_type = SPARC_CPU_TYPE_NAME("TI-UltraSparc-IIi");

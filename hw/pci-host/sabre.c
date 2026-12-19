@@ -60,11 +60,47 @@
 
 #define NO_IRQ_REQUEST (MAX_IVEC + 1)
 
+static inline unsigned int sabre_ivec_target(SabreState *s,
+                                             unsigned int irq_num)
+{
+    unsigned int slot;
+
+    if (!s->pcicmu) {
+        return 0;
+    }
+    slot = (s->cmu_irq_map[irq_num & 0x1f] >> 26) & 0x1f;
+    if (slot < ARRAY_SIZE(s->u2u_tgt) &&
+        s->u2u_tgt[slot] < SABRE_MAX_CPUS) {
+        return s->u2u_tgt[slot];
+    }
+    return 0;
+}
+
 static inline void sabre_set_request(SabreState *s, unsigned int irq_num)
 {
+    unsigned int target = sabre_ivec_target(s, irq_num);
+
     trace_sabre_set_request(irq_num);
     s->irq_request = irq_num;
-    qemu_set_irq(s->ivec_irqs[irq_num], 1);
+    if (target) {
+        qemu_set_irq(s->cpu_ivec_irqs[target][irq_num], 1);
+    } else {
+        qemu_set_irq(s->ivec_irqs[irq_num], 1);
+    }
+}
+
+static inline bool sabre_irq_enabled(SabreState *s, unsigned int ino)
+{
+    if (ino >= MAX_IVEC) {
+        return false;
+    }
+    if (s->pcicmu) {
+        return s->cmu_irq_map[ino & 0x1f] & PBM_PCI_IMR_ENABLED;
+    }
+    if (ino < 32) {
+        return s->pci_irq_map[ino >> 2] & PBM_PCI_IMR_ENABLED;
+    }
+    return s->obio_irq_map[ino - 32] & PBM_PCI_IMR_ENABLED;
 }
 
 static inline void sabre_check_irqs(SabreState *s)
@@ -78,6 +114,18 @@ static inline void sabre_check_irqs(SabreState *s)
     }
     /* no request pending */
     if (s->pci_irq_in == 0ULL) {
+        return;
+    }
+    if (s->pcicmu) {
+        for (i = 0; i < MAX_IVEC; i++) {
+            uint64_t imr = s->cmu_irq_map[i & 0x1f];
+
+            if ((s->pci_irq_in & (1ULL << i)) &&
+                (imr & PBM_PCI_IMR_ENABLED)) {
+                sabre_set_request(s, imr & 0x3f);
+                return;
+            }
+        }
         return;
     }
     for (i = 0; i < 32; i++) {
@@ -100,8 +148,14 @@ static inline void sabre_check_irqs(SabreState *s)
 
 static inline void sabre_clear_request(SabreState *s, unsigned int irq_num)
 {
+    unsigned int target = sabre_ivec_target(s, irq_num);
+
     trace_sabre_clear_request(irq_num);
-    qemu_set_irq(s->ivec_irqs[irq_num], 0);
+    if (target) {
+        qemu_set_irq(s->cpu_ivec_irqs[target][irq_num], 0);
+    } else {
+        qemu_set_irq(s->ivec_irqs[irq_num], 0);
+    }
     s->irq_request = NO_IRQ_REQUEST;
 }
 
@@ -246,6 +300,83 @@ static const MemoryRegionOps sabre_config_ops = {
     .endianness = DEVICE_BIG_ENDIAN,
 };
 
+static void pcicmu_regs_write(void *opaque, hwaddr addr,
+                              uint64_t val, unsigned size)
+{
+    SabreState *s = opaque;
+    unsigned int ino;
+
+    if (addr >= 0x1000 && addr < 0x1200) {
+        ino = (addr - 0x1000) >> 3;
+        s->cmu_irq_map[ino] = val;
+        if (s->irq_request != NO_IRQ_REQUEST &&
+            (s->irq_request & 0x1f) == ino && !(val & PBM_PCI_IMR_ENABLED)) {
+            sabre_clear_request(s, s->irq_request);
+        }
+        sabre_check_irqs(s);
+    } else if (addr >= 0x1800 && addr < 0x1a00) {
+        ino = (addr - 0x1800) >> 3;
+        if (s->irq_request != NO_IRQ_REQUEST &&
+            (s->irq_request & 0x1f) == ino) {
+            sabre_clear_request(s, s->irq_request);
+        }
+        sabre_check_irqs(s);
+    }
+}
+
+static uint64_t pcicmu_regs_read(void *opaque, hwaddr addr, unsigned size)
+{
+    SabreState *s = opaque;
+
+    if (addr >= 0x1000 && addr < 0x1200) {
+        return s->cmu_irq_map[(addr - 0x1000) >> 3];
+    }
+    return 0;
+}
+
+static const MemoryRegionOps pcicmu_regs_ops = {
+    .read = pcicmu_regs_read,
+    .write = pcicmu_regs_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+    .valid = {
+        .min_access_size = 4,
+        .max_access_size = 8,
+    },
+    .impl = {
+        .min_access_size = 4,
+        .max_access_size = 8,
+    },
+};
+
+static uint64_t pcicmu_u2u_read(void *opaque, hwaddr addr, unsigned size)
+{
+    SabreState *s = opaque;
+
+    if (addr == 8) {
+        return PCICMU_PORTID;
+    }
+    if (addr >= 0x10 && addr < 0x50) {
+        return s->u2u_tgt[(addr - 0x10) >> 2];
+    }
+    return 0;
+}
+
+static void pcicmu_u2u_write(void *opaque, hwaddr addr,
+                             uint64_t val, unsigned size)
+{
+    SabreState *s = opaque;
+
+    if (addr >= 0x10 && addr < 0x50) {
+        s->u2u_tgt[(addr - 0x10) >> 2] = val;
+    }
+}
+
+static const MemoryRegionOps pcicmu_u2u_ops = {
+    .read = pcicmu_u2u_read,
+    .write = pcicmu_u2u_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+};
+
 static void sabre_pci_config_write(void *opaque, hwaddr addr,
                                    uint64_t val, unsigned size)
 {
@@ -304,11 +435,28 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
 
     trace_sabre_pci_set_irq(irq_num, level);
 
+    if (s->pcicmu) {
+        if (level) {
+            s->pci_irq_in |= 1ULL << irq_num;
+        } else {
+            s->pci_irq_in &= ~(1ULL << irq_num);
+        }
+        sabre_check_irqs(s);
+        return;
+    }
+
     /* PCI IRQ map onto the first 32 INO.  */
     if (irq_num < 32) {
         if (level) {
             s->pci_irq_in |= 1ULL << irq_num;
-            if (s->pci_irq_map[irq_num >> 2] & PBM_PCI_IMR_ENABLED) {
+            /*
+             * Do not clobber an outstanding request for a different INO:
+             * the guest's interrupt-clear write must match irq_request.
+             * The level stays latched in pci_irq_in until then.
+             */
+            if (sabre_irq_enabled(s, irq_num) &&
+                (s->irq_request == NO_IRQ_REQUEST ||
+                 s->irq_request == irq_num)) {
                 sabre_set_request(s, irq_num);
             }
         } else {
@@ -320,7 +468,7 @@ static void pci_sabre_set_irq(void *opaque, int irq_num, int level)
             trace_sabre_pci_set_obio_irq(irq_num, level);
             s->pci_irq_in |= 1ULL << irq_num;
             if ((s->irq_request == NO_IRQ_REQUEST)
-                && (s->obio_irq_map[irq_num - 32] & PBM_PCI_IMR_ENABLED)) {
+                && sabre_irq_enabled(s, irq_num)) {
                 sabre_set_request(s, irq_num);
             }
         } else {
@@ -342,6 +490,10 @@ static void sabre_reset(DeviceState *d)
     for (i = 0; i < 32; i++) {
         s->obio_irq_map[i] &= PBM_PCI_IMR_MASK;
     }
+    for (i = 0; i < MAX_IVEC; i++) {
+        s->cmu_irq_map[i] &= ~PBM_PCI_IMR_ENABLED;
+    }
+    memset(s->u2u_tgt, 0, sizeof(s->u2u_tgt));
 
     s->irq_request = NO_IRQ_REQUEST;
     s->pci_irq_in = 0ULL;
@@ -383,7 +535,8 @@ static void sabre_realize(DeviceState *dev, Error **errp)
                                      &s->pci_ioport,
                                      0, 0x40, TYPE_PCI_BUS);
 
-    pci_create_simple(phb->bus, 0, TYPE_SABRE_PCI_DEVICE);
+    pci_create_simple(phb->bus, 0, s->pcicmu ? TYPE_PCICMU_PCI_DEVICE :
+                      TYPE_SABRE_PCI_DEVICE);
 
     /* IOMMU */
     memory_region_add_subregion_overlap(&s->sabre_config, 0x200,
@@ -445,6 +598,16 @@ static void sabre_init(Object *obj)
 
     /* at region 2 */
     sysbus_init_mmio(sbd, &s->pci_ioport);
+
+    /* at region 3 */
+    memory_region_init_io(&s->cmu_regs, OBJECT(s), &pcicmu_regs_ops, s,
+                          "pcicmu-regs", 0x10000);
+    sysbus_init_mmio(sbd, &s->cmu_regs);
+
+    /* at region 4 */
+    memory_region_init_io(&s->u2u_regs, OBJECT(s), &pcicmu_u2u_ops, s,
+                          "pcicmu-u2u", 0x1000);
+    sysbus_init_mmio(sbd, &s->u2u_regs);
 }
 
 static void sabre_pci_realize(PCIDevice *d, Error **errp)
@@ -483,6 +646,29 @@ static const TypeInfo sabre_pci_info = {
     },
 };
 
+static void pcicmu_pci_class_init(ObjectClass *klass, const void *data)
+{
+    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
+    DeviceClass *dc = DEVICE_CLASS(klass);
+
+    k->realize = sabre_pci_realize;
+    k->vendor_id = PCI_VENDOR_ID_FUJITSU;
+    k->device_id = PCI_DEVICE_ID_FUJITSU_PCICMU;
+    k->class_id = PCI_CLASS_BRIDGE_HOST;
+    dc->user_creatable = false;
+}
+
+static const TypeInfo pcicmu_pci_info = {
+    .name          = TYPE_PCICMU_PCI_DEVICE,
+    .parent        = TYPE_PCI_DEVICE,
+    .instance_size = sizeof(SabrePCIState),
+    .class_init    = pcicmu_pci_class_init,
+    .interfaces = (const InterfaceInfo[]) {
+        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
+        { },
+    },
+};
+
 static char *sabre_ofw_unit_address(const SysBusDevice *dev)
 {
     SabreState *s = SABRE(dev);
@@ -495,6 +681,7 @@ static char *sabre_ofw_unit_address(const SysBusDevice *dev)
 static const Property sabre_properties[] = {
     DEFINE_PROP_UINT64("special-base", SabreState, special_base, 0),
     DEFINE_PROP_UINT64("mem-base", SabreState, mem_base, 0),
+    DEFINE_PROP_BOOL("pcicmu", SabreState, pcicmu, false),
 };
 
 static void sabre_class_init(ObjectClass *klass, const void *data)
@@ -521,6 +708,7 @@ static void sabre_register_types(void)
 {
     type_register_static(&sabre_info);
     type_register_static(&sabre_pci_info);
+    type_register_static(&pcicmu_pci_info);
 }
 
 type_init(sabre_register_types)

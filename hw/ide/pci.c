@@ -555,6 +555,24 @@ static int ide_pci_post_load(void *opaque, int version_id)
     return 0;
 }
 
+static bool ide_pci_irq_level_needed(void *opaque)
+{
+    PCIIDEState *d = opaque;
+
+    return d->irq_level != 0;
+}
+
+static const VMStateDescription vmstate_ide_pci_irq_level = {
+    .name = "ide/pci-irq-level",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ide_pci_irq_level_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8(irq_level, PCIIDEState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_ide_pci = {
     .name = "ide",
     .version_id = 3,
@@ -568,6 +586,10 @@ const VMStateDescription vmstate_ide_pci = {
         VMSTATE_IDE_DRIVES(bus[0].ifs, PCIIDEState),
         VMSTATE_IDE_DRIVES(bus[1].ifs, PCIIDEState),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_ide_pci_irq_level,
+        NULL
     }
 };
 

@@ -250,6 +250,15 @@ static const sparc_def_t sparc_defs[] = {
         .features = CPU_DEFAULT_FEATURES,
     },
     {
+        .name = "Fujitsu-Sparc64-VI",
+        .iu_version = ((0x04ULL << 48) | (0x06ULL << 32) | (0x51ULL << 24)),
+        .fpu_version = 0x00000000,
+        .mmu_version = mmu_us_12,
+        .nwindows = 8,
+        .maxtl = 5,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
+    },
+    {
         .name = "TI-UltraSparc-I",
         .iu_version = ((0x17ULL << 48) | (0x10ULL << 32) | (0x40ULL << 24)),
         .fpu_version = 0x00000000,
@@ -292,7 +301,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-III-Cu",
@@ -301,7 +310,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_3,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IIIi",
@@ -310,7 +319,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IV",
@@ -319,7 +328,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_4,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IV-plus",
@@ -328,7 +337,8 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_12,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_CMT,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_CMT |
+                    CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-IIIi-plus",
@@ -337,7 +347,7 @@ static const sparc_def_t sparc_defs[] = {
         .mmu_version = mmu_us_3,
         .nwindows = 8,
         .maxtl = 5,
-        .features = CPU_DEFAULT_FEATURES,
+        .features = CPU_DEFAULT_FEATURES | CPU_FEATURE_TTE_SZ2,
     },
     {
         .name = "Sun-UltraSparc-T1",
@@ -562,6 +572,7 @@ static const char * const feature_name[] = {
     [CPU_FEATURE_BIT_IMA] = "ima",
     [CPU_FEATURE_BIT_VIS4] = "vis4",
     [CPU_FEATURE_BIT_CRYPTO] = "crypto",
+    [CPU_FEATURE_BIT_TTE_SZ2] = "tte-sz2",
 #else
     [CPU_FEATURE_BIT_MUL] = "mul",
     [CPU_FEATURE_BIT_DIV] = "div",
@@ -682,6 +693,13 @@ static void sparc_cpu_dump_state(CPUState *cs, FILE *f, int flags)
                  env->cleanwin, env->nwindows - 1 - env->cwp);
     qemu_fprintf(f, "fsr: " TARGET_FMT_lx " y: " TARGET_FMT_lx " fprs: %016x\n",
                  cpu_get_fsr(env), env->y, env->fprs);
+    for (i = 1; i <= env->maxtl; i++) {
+        trap_state *ts = &env->ts[i - 1];
+
+        qemu_fprintf(f, "TL%d: tpc=" TARGET_FMT_lx " tnpc=" TARGET_FMT_lx
+                     " tstate=" TARGET_FMT_lx " tt=0x%x\n",
+                     i, ts->tpc, ts->tnpc, ts->tstate, ts->tt);
+    }
 
 #else
     qemu_fprintf(f, "psr: %08x (icc: ", cpu_get_psr(env));
@@ -982,6 +1000,8 @@ static const Property sparc_cpu_properties[] = {
                     CPU_FEATURE_BIT_VIS4, false),
     DEFINE_PROP_BIT("crypto",   SPARCCPU, env.def.features,
                     CPU_FEATURE_BIT_CRYPTO, false),
+    DEFINE_PROP_BIT("tte-sz2",  SPARCCPU, env.def.features,
+                    CPU_FEATURE_BIT_TTE_SZ2, false),
 #else
     DEFINE_PROP_BIT("mul",      SPARCCPU, env.def.features,
                     CPU_FEATURE_BIT_MUL, false),
@@ -994,6 +1014,7 @@ static const Property sparc_cpu_properties[] = {
                          qdev_prop_uint64, target_ulong),
     DEFINE_PROP_UINT32("fpu-version", SPARCCPU, env.def.fpu_version, 0),
     DEFINE_PROP_UINT32("mmu-version", SPARCCPU, env.def.mmu_version, 0),
+    DEFINE_PROP_UINT32("upa-portid", SPARCCPU, env.upa_portid, 0),
     DEFINE_PROP("nwindows", SPARCCPU, env.def.nwindows,
                 qdev_prop_nwindows, uint32_t),
 };

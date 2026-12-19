@@ -207,6 +207,9 @@
 #define PCI_VENDOR_ID_ORACLE             0x108e
 #define PCI_DEVICE_ID_REMOTE_IOHUB       0xb000
 
+#define PCI_VENDOR_ID_FUJITSU            0x10cf
+#define PCI_DEVICE_ID_FUJITSU_PCICMU     0x1390
+
 #define PCI_VENDOR_ID_CMD                0x1095
 #define PCI_DEVICE_ID_CMD_646            0x0646
 
